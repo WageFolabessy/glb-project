@@ -1,0 +1,186 @@
+export interface PbrMaterialSpec {
+  roughness: number;
+  exportRoughness: number;
+  metalness: number;
+  bumpScale: number;
+  envMapIntensity: number;
+  sheen?: number;
+  sheenRoughness?: number;
+  sheenColor?: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+}
+
+export const USER_REFERENCE_FACE_URL = '/assets/aistudio/IMG_20261121_114540_234531d4.jpg';
+
+export const USER_REFERENCE_PHOTO_CALIBRATION = {
+  photoScale: 1.0,
+  photoOffsetY: 0,
+  photoOpacity: 0.94,
+} as const;
+
+export const PBR_SPECS: Record<string, PbrMaterialSpec> = {
+  faceSkin: {
+    // roughness = 1.0 multiplies skinRoughnessTexture (0.12 eyes, 0.36 lips, 0.45 T-zone, 0.68 cheeks)
+    roughness: 1.0,
+    exportRoughness: 0.56,
+    metalness: 0.0,
+    bumpScale: 0.002,
+    envMapIntensity: 0.58,
+    sheen: 0.12,
+    sheenRoughness: 0.72,
+    sheenColor: 0xe8b89a,
+  },
+  bodySkin: {
+    roughness: 0.62,
+    exportRoughness: 0.62,
+    metalness: 0.0,
+    bumpScale: 0.0016,
+    envMapIntensity: 0.52,
+    sheen: 0.1,
+    sheenRoughness: 0.74,
+    sheenColor: 0xe8b89a,
+  },
+  hair: {
+    // roughness = 1.0 multiplies hairRoughnessTexture (0.36..0.72 along wavy strands)
+    roughness: 1.0,
+    exportRoughness: 0.5,
+    metalness: 0.03,
+    bumpScale: 0.0042,
+    envMapIntensity: 0.72,
+    sheen: 0.2,
+    sheenRoughness: 0.46,
+    sheenColor: 0x323846,
+  },
+  innerShirt: {
+    roughness: 0.88,
+    exportRoughness: 0.88,
+    metalness: 0.0,
+    bumpScale: 0.002,
+    envMapIntensity: 0.32,
+    sheen: 0.1,
+    sheenRoughness: 0.92,
+    sheenColor: 0x8b95a5,
+  },
+  denimJacket: {
+    roughness: 1.0,
+    exportRoughness: 0.84,
+    metalness: 0.02,
+    bumpScale: 0.0044,
+    envMapIntensity: 0.34,
+    sheen: 0.1,
+    sheenRoughness: 0.88,
+    sheenColor: 0x4b5563,
+  },
+  denimPants: {
+    roughness: 1.0,
+    exportRoughness: 0.86,
+    metalness: 0.02,
+    bumpScale: 0.004,
+    envMapIntensity: 0.32,
+    sheen: 0.09,
+    sheenRoughness: 0.88,
+    sheenColor: 0x3f4754,
+  },
+  denimCuff: {
+    roughness: 0.86,
+    exportRoughness: 0.86,
+    metalness: 0.02,
+    bumpScale: 0.003,
+    envMapIntensity: 0.32,
+  },
+  leatherPatch: {
+    roughness: 0.56,
+    exportRoughness: 0.56,
+    metalness: 0.04,
+    bumpScale: 0.0026,
+    envMapIntensity: 0.62,
+  },
+  shoeUpperCanvas: {
+    roughness: 1.0,
+    exportRoughness: 0.88,
+    metalness: 0.0,
+    bumpScale: 0.0038,
+    envMapIntensity: 0.3,
+    sheen: 0.08,
+    sheenRoughness: 0.92,
+    sheenColor: 0x6b4d3b,
+  },
+  shoeRubberSole: {
+    // roughness = 1.0 multiplies shoeSoleRoughnessTexture (0.24 glossy toe/foxing, 0.48 bumper)
+    roughness: 1.0,
+    exportRoughness: 0.3,
+    metalness: 0.02,
+    bumpScale: 0.0028,
+    envMapIntensity: 0.9,
+    clearcoat: 0.32,
+    clearcoatRoughness: 0.24,
+  },
+  shoeLaces: {
+    roughness: 0.92,
+    exportRoughness: 0.92,
+    metalness: 0.0,
+    bumpScale: 0.0018,
+    envMapIntensity: 0.28,
+  },
+  socks: {
+    roughness: 0.92,
+    exportRoughness: 0.92,
+    metalness: 0.0,
+    bumpScale: 0.0022,
+    envMapIntensity: 0.28,
+  },
+  dogTagPhoto: {
+    roughness: 0.3,
+    exportRoughness: 0.3,
+    metalness: 0.82,
+    bumpScale: 0.0012,
+    envMapIntensity: 1.15,
+  },
+  dogTagText: {
+    roughness: 0.28,
+    exportRoughness: 0.28,
+    metalness: 0.86,
+    bumpScale: 0.0014,
+    envMapIntensity: 1.2,
+  },
+  hardwareMetal: {
+    roughness: 0.24,
+    exportRoughness: 0.24,
+    metalness: 0.9,
+    bumpScale: 0.001,
+    envMapIntensity: 1.25,
+  },
+};
+
+export interface FacePhotoRect {
+  drawX: number;
+  drawY: number;
+  drawW: number;
+  drawH: number;
+}
+
+/**
+ * Pure geometry helper computing target canvas placement for projected frontal portrait images
+ * so the portrait's facial features (eyes ~40.4% from top, lips ~56%) map cleanly onto the 3D
+ * spherical equirectangular head UV landmarks (eyes at 49.4%, lips at 65.3%) without stretching.
+ */
+export function computeFacePhotoRect(
+  canvasW: number,
+  canvasH: number,
+  imgW: number,
+  imgH: number,
+  photoScale: number,
+  photoOffsetY: number
+): FacePhotoRect {
+  const safeImgW = Math.max(imgW, 1);
+  const safeImgH = Math.max(imgH, 1);
+  const clampedScale = Math.min(Math.max(photoScale, 0.5), 2.0);
+  const drawW = canvasW * 0.64 * clampedScale;
+  // Equirectangular UV spans 360deg horizontally vs 180deg vertically; 1.18x compensates facial height ratio
+  const drawH = drawW * (safeImgH / safeImgW) * 1.18;
+  const drawX = canvasW * 0.5 - drawW * 0.5;
+  // Anchor portrait eye line (~40.4% from top of standard frontal selfie) to UV eye line (49.4%)
+  const drawY = canvasH * 0.494 - drawH * 0.404 + photoOffsetY * 2.2;
+  return { drawX, drawY, drawW, drawH };
+}

@@ -1,0 +1,5 @@
+{
+  "name": "Studio Avatar 3D — Rigged Humanoid & Shape Keys",
+  "description": "Studio Avatar 3D interaktif berbasis React, Vite, TypeScript, Tailwind CSS, dan Three.js dengan 22 tulang humanoid, 5 shape keys ekspresi wajah, kustomisasi outfit & foto, serta ekspor binary glTF 2.0 (.glb).",
+  "requestFramePermissions": []
+}
