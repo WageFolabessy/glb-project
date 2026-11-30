@@ -379,10 +379,10 @@ export class AvatarStudioEngine {
       this.camControl.goalRadius = 0.56;
       this.camControl.goalTargetY = 1.24 * hRatio - sitDrop;
     } else if (preset === 'shoes') {
-      this.camControl.goalTheta = 0.52;
-      this.camControl.goalPhi = 1.32;
-      this.camControl.goalRadius = 0.66;
-      this.camControl.goalTargetY = 0.11 * hRatio;
+      this.camControl.goalTheta = 0.46;
+      this.camControl.goalPhi = 1.34;
+      this.camControl.goalRadius = 0.68;
+      this.camControl.goalTargetY = 0.072 * hRatio;
     } else if (preset === 'side') {
       this.camControl.goalTheta = Math.PI * 0.48;
       this.camControl.goalPhi = 1.44;
@@ -721,7 +721,7 @@ export class AvatarStudioEngine {
       shoesData.laceGeo,
       new THREE.MeshStandardMaterial({
         name: 'Mat_ShoesLaces',
-        color: 0xf3eee3,
+        color: 0xf1eadb,
         bumpMap: this.textures.cottonBumpTexture,
         bumpScale: laceSpec.bumpScale,
         roughness: laceSpec.roughness,

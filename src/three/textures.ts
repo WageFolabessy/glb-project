@@ -175,27 +175,27 @@ export class AvatarTextureSet {
     this.sockCanvas = sock.canvas;
     this.sockTexture = sock.texture;
 
-    const shoeSole = makeCanvasTex(512, 512);
+    const shoeSole = makeCanvasTex(1024, 512);
     this.shoeSoleCanvas = shoeSole.canvas;
     this.shoeSoleTexture = shoeSole.texture;
 
-    const shoeSoleBump = makeCanvasTex(512, 512, false, true, true);
+    const shoeSoleBump = makeCanvasTex(1024, 512, false, true, true);
     this.shoeSoleBumpCanvas = shoeSoleBump.canvas;
     this.shoeSoleBumpTexture = shoeSoleBump.texture;
 
-    const shoeSoleRough = makeCanvasTex(512, 512, false, true, true);
+    const shoeSoleRough = makeCanvasTex(1024, 512, false, true, true);
     this.shoeSoleRoughnessCanvas = shoeSoleRough.canvas;
     this.shoeSoleRoughnessTexture = shoeSoleRough.texture;
 
-    const shoeUpper = makeCanvasTex(512, 512);
+    const shoeUpper = makeCanvasTex(1024, 512);
     this.shoeUpperCanvas = shoeUpper.canvas;
     this.shoeUpperTexture = shoeUpper.texture;
 
-    const shoeUpperBump = makeCanvasTex(512, 512, false, true, true);
+    const shoeUpperBump = makeCanvasTex(1024, 512, false, true, true);
     this.shoeUpperBumpCanvas = shoeUpperBump.canvas;
     this.shoeUpperBumpTexture = shoeUpperBump.texture;
 
-    const shoeUpperRough = makeCanvasTex(512, 512, false, true, true);
+    const shoeUpperRough = makeCanvasTex(1024, 512, false, true, true);
     this.shoeUpperRoughnessCanvas = shoeUpperRough.canvas;
     this.shoeUpperRoughnessTexture = shoeUpperRough.texture;
   }
@@ -1537,15 +1537,22 @@ export class AvatarTextureSet {
   redrawShoeTextures(state: AvatarState): void {
     const isBlack = state.shoeStyle === 'black_chuck';
 
-    // 1. Chuck 70 Glossy Vulcanized Midsole + Foxing Pinstripe + Diamond Toe Bumper + Rubber Toe Cap
+    // 1. Chuck 70 1024x512 Sole Atlas:
+    //    - Lower half (y: 260..512): dark gum outsole rim + glossy varnished egret foxing + crisp black pinstripes
+    //    - Upper-left (x: 0..490, y: 0..250): smooth glossy rubber toe cap
+    //    - Upper-mid (x: 500..870, y: 0..250): embossed diamond-knurled rubber toe bumper
+    //    - Upper-right (x: 880..1024, y: 0..250): vintage black Chuck 70 ALL ★ STAR heel license plate
     const sctx = this.shoeSoleCanvas.getContext('2d');
     const sbctx = this.shoeSoleBumpCanvas.getContext('2d');
     const srctx = this.shoeSoleRoughnessCanvas.getContext('2d');
     if (sctx) {
       const sw = this.shoeSoleCanvas.width;
       const sh = this.shoeSoleCanvas.height;
-      const creamHex = isBlack ? '#f1efe7' : '#f4eedf';
-      sctx.fillStyle = creamHex;
+      const egretBase = isBlack ? '#f0eee5' : '#f3ece0';
+      const egretLight = isBlack ? '#f6f4ec' : '#f8f3e8';
+      const egretShade = isBlack ? '#ddd9ce' : '#dfd7c6';
+
+      sctx.fillStyle = egretBase;
       sctx.fillRect(0, 0, sw, sh);
 
       if (sbctx) {
@@ -1553,96 +1560,194 @@ export class AvatarTextureSet {
         sbctx.fillRect(0, 0, sw, sh);
       }
       if (srctx) {
-        // Glossy varnished egret Chuck 70 foxing & toe cap (~0.24 -> rgb 62)
-        srctx.fillStyle = 'rgb(62, 62, 62)';
+        // Varnished glossy egret Chuck 70 rubber (~0.23 -> rgb 58)
+        srctx.fillStyle = 'rgb(58, 58, 58)';
         srctx.fillRect(0, 0, sw, sh);
       }
 
-      // Upper half (y < sh * 0.5): smooth glossy cream rubber toe cap with subtle edge seam
-      const wallTopY = Math.round(sh * 0.5);
-      const toeCapGrad = sctx.createLinearGradient(0, 0, 0, wallTopY);
-      toeCapGrad.addColorStop(0, isBlack ? '#f5f3ec' : '#f7f2e5');
-      toeCapGrad.addColorStop(0.85, creamHex);
-      toeCapGrad.addColorStop(1, '#ded7c7');
-      sctx.fillStyle = toeCapGrad;
-      sctx.fillRect(0, 0, sw, wallTopY);
-
-      // Lower half (y >= sh * 0.5): midsole foxing wall (visible vertical sidewall sits at y in [0.66*sh, 0.83*sh])
-      const stripeY = Math.round(sh * 0.705);
-      // Crisp signature Chuck 70 black foxing pinstripe right on the visible midsole band
-      sctx.fillStyle = 'rgba(20, 20, 24, 0.94)';
-      sctx.fillRect(0, stripeY, sw, 9);
-      // Subtle lower hairline pin-stripe & molded upper foxing lip
-      sctx.fillStyle = 'rgba(30, 28, 26, 0.42)';
-      sctx.fillRect(0, stripeY + 15, sw, 3);
-      sctx.fillStyle = 'rgba(92, 84, 72, 0.2)';
-      sctx.fillRect(0, Math.round(sh * 0.665), sw, 4);
-      // Lower outsole shadow line
-      sctx.fillStyle = 'rgba(38, 35, 30, 0.26)';
-      sctx.fillRect(0, Math.round(sh * 0.84), sw, 7);
-
+      // --- A. Upper-left: Smooth glossy rubber toe cap (x: 0..495, y: 0..252) ---
+      const toeGrad = sctx.createLinearGradient(0, 20, 0, 238);
+      toeGrad.addColorStop(0.0, egretShade); // subtle rear vamp tuck crease
+      toeGrad.addColorStop(0.12, egretLight); // clean molded rear lip highlight
+      toeGrad.addColorStop(0.75, egretBase);
+      toeGrad.addColorStop(1.0, egretShade); // front rim seam
+      sctx.fillStyle = toeGrad;
+      sctx.fillRect(0, 0, 496, 252);
       if (sbctx) {
-        sbctx.fillStyle = '#a8a8a8';
-        sbctx.fillRect(0, Math.round(sh * 0.665), sw, 6);
-        sbctx.fillStyle = '#525252';
-        sbctx.fillRect(0, stripeY, sw, 9);
-      }
-
-      // Front rubber toe bumper diamond knurling (u in [0.30, 0.70], visible bumper band y in [0.62*sh, 0.94*sh])
-      const kbStart = Math.round(sw * 0.3);
-      const kbEnd = Math.round(sw * 0.7);
-      sctx.strokeStyle = 'rgba(116, 108, 94, 0.24)';
-      sctx.lineWidth = 1.2;
-      if (sbctx) {
-        sbctx.strokeStyle = 'rgba(220, 220, 220, 0.85)';
-        sbctx.lineWidth = 2.0;
+        // Subtle raised molded lip ridge along rear smile edge of toe cap
+        sbctx.fillStyle = '#9a9a9a';
+        sbctx.fillRect(0, 26, 496, 10);
       }
       if (srctx) {
-        // Slightly more textured matte rubber on diamond toe bumper (~0.48 -> rgb 122)
-        srctx.fillStyle = 'rgb(122, 122, 122)';
-        srctx.fillRect(kbStart, stripeY + 12, kbEnd - kbStart, sh - stripeY - 22);
+        srctx.fillStyle = 'rgb(52, 52, 52)';
+        srctx.fillRect(0, 0, 496, 252);
       }
-      for (let x = kbStart; x <= kbEnd; x += 8) {
+
+      // --- B. Upper-mid: Diamond-knurled rubber toe bumper (x: 500..872, y: 0..252) ---
+      const bx0 = 500;
+      const bx1 = 872;
+      const by0 = 16;
+      const by1 = 238;
+      sctx.fillStyle = egretBase;
+      sctx.fillRect(bx0, 0, bx1 - bx0, 252);
+      if (srctx) {
+        // Slightly more satin/textured matte rubber on knurled bumper (~0.46 -> rgb 118)
+        srctx.fillStyle = 'rgb(118, 118, 118)';
+        srctx.fillRect(bx0, by0 + 18, bx1 - bx0, by1 - by0 - 36);
+      }
+      sctx.save();
+      sctx.beginPath();
+      sctx.rect(bx0 + 6, by0 + 18, bx1 - bx0 - 12, by1 - by0 - 36);
+      sctx.clip();
+      sctx.strokeStyle = 'rgba(110, 102, 88, 0.28)';
+      sctx.lineWidth = 1.6;
+      if (sbctx) {
+        sbctx.save();
+        sbctx.beginPath();
+        sbctx.rect(bx0 + 6, by0 + 18, bx1 - bx0 - 12, by1 - by0 - 36);
+        sbctx.clip();
+        sbctx.fillStyle = '#686868';
+        sbctx.fillRect(bx0 + 6, by0 + 18, bx1 - bx0 - 12, by1 - by0 - 36);
+        sbctx.strokeStyle = 'rgba(232, 232, 232, 0.92)';
+        sbctx.lineWidth = 2.6;
+      }
+      const dStep = 14;
+      for (let x = bx0 - 220; x <= bx1 + 220; x += dStep) {
         sctx.beginPath();
-        sctx.moveTo(x, stripeY + 13);
-        sctx.lineTo(x + 14, sh - 16);
-        sctx.moveTo(x + 14, stripeY + 13);
-        sctx.lineTo(x, sh - 16);
+        sctx.moveTo(x, by0 + 14);
+        sctx.lineTo(x + 200, by1 - 14);
+        sctx.moveTo(x + 200, by0 + 14);
+        sctx.lineTo(x, by1 - 14);
         sctx.stroke();
 
         if (sbctx) {
           sbctx.beginPath();
-          sbctx.moveTo(x, stripeY + 13);
-          sbctx.lineTo(x + 14, sh - 16);
-          sbctx.moveTo(x + 14, stripeY + 13);
-          sbctx.lineTo(x, sh - 16);
+          sbctx.moveTo(x, by0 + 14);
+          sbctx.lineTo(x + 200, by1 - 14);
+          sbctx.moveTo(x + 200, by0 + 14);
+          sbctx.lineTo(x, by1 - 14);
           sbctx.stroke();
         }
       }
+      sctx.restore();
+      if (sbctx) {
+        sbctx.restore();
+        // Smooth raised upper & lower bumper trim borders
+        sbctx.fillStyle = '#a6a6a6';
+        sbctx.fillRect(bx0, by0 + 10, bx1 - bx0, 8);
+        sbctx.fillRect(bx0, by1 - 18, bx1 - bx0, 8);
+      }
 
-      // Vintage Chuck 70 black heel license plate wrapping cleanly across u=0 / u=1 (center rear heel)
-      const plateH = Math.round(sh * 0.14);
-      const plateY = stripeY + 6;
-      sctx.fillStyle = '#151518';
-      sctx.fillRect(0, plateY, 26, plateH);
-      sctx.fillRect(sw - 26, plateY, 26, plateH);
+      // --- C. Upper-right: Vintage Black Chuck 70 "ALL ★ STAR" Heel License Plate (x: 884..1020, y: 20..236) ---
+      const px0 = 890;
+      const py0 = 26;
+      const pw = 124;
+      const ph = 204;
+      sctx.fillStyle = '#141518';
+      sctx.fillRect(px0 - 6, py0 - 6, pw + 12, ph + 12);
+
+      // Crisp inset cream vintage border frame
+      sctx.strokeStyle = '#efe9dc';
+      sctx.lineWidth = 3.5;
+      drawRoundedRectPath(sctx, px0 + 10, py0 + 12, pw - 20, ph - 24, 8);
+      sctx.stroke();
+
+      // Authentic Chuck 70 badge typography
+      const pcx = px0 + pw * 0.5;
+      sctx.save();
       sctx.fillStyle = '#f4efe2';
-      sctx.fillRect(4, plateY + 14, 16, 4);
-      sctx.fillRect(4, plateY + 25, 13, 3);
-      sctx.fillRect(4, plateY + 35, 15, 3);
-      sctx.fillRect(sw - 20, plateY + 14, 16, 4);
-      sctx.fillRect(sw - 17, plateY + 25, 13, 3);
-      sctx.fillRect(sw - 19, plateY + 35, 15, 3);
+      sctx.textAlign = 'center';
+      sctx.textBaseline = 'middle';
+      sctx.font = '800 13px "Arial Narrow", Arial, sans-serif';
+      sctx.fillText('CONVERSE', pcx, py0 + 42);
+
+      sctx.font = '900 22px Impact, "Arial Black", sans-serif';
+      sctx.fillText('ALL', pcx - 24, py0 + 102);
+      sctx.fillText('STAR', pcx + 24, py0 + 102);
+
+      // Center 5-point star
+      sctx.beginPath();
+      for (let p = 0; p < 10; p++) {
+        const r = p % 2 === 0 ? 11.5 : 4.8;
+        const ang = -Math.PI / 2 + (p * Math.PI) / 5;
+        const sx = pcx + Math.cos(ang) * r;
+        const sy = py0 + 101 + Math.sin(ang) * r;
+        if (p === 0) sctx.moveTo(sx, sy);
+        else sctx.lineTo(sx, sy);
+      }
+      sctx.closePath();
+      sctx.fill();
+
+      // Horizontal vintage bars + "CHUCK 70" script line
+      sctx.fillRect(px0 + 22, py0 + 62, pw - 44, 3);
+      sctx.fillRect(px0 + 22, py0 + 132, pw - 44, 3);
+      sctx.font = '700 13px Georgia, serif';
+      sctx.fillText('CHUCK 70', pcx, py0 + 162);
+      sctx.restore();
 
       if (sbctx) {
-        sbctx.fillStyle = '#c8c8c8';
-        sbctx.fillRect(0, plateY, 26, plateH);
-        sbctx.fillRect(sw - 26, plateY, 26, plateH);
+        sbctx.fillStyle = '#9e9e9e';
+        sbctx.fillRect(px0 - 6, py0 - 6, pw + 12, ph + 12);
+        sbctx.strokeStyle = '#e0e0e0';
+        sbctx.lineWidth = 4;
+        drawRoundedRectPath(sbctx, px0 + 10, py0 + 12, pw - 20, ph - 24, 8);
+        sbctx.stroke();
       }
       if (srctx) {
-        srctx.fillStyle = 'rgb(96, 96, 96)';
-        srctx.fillRect(0, plateY, 26, plateH);
-        srctx.fillRect(sw - 26, plateY, 26, plateH);
+        srctx.fillStyle = 'rgb(112, 112, 112)';
+        srctx.fillRect(px0 - 6, py0 - 6, pw + 12, ph + 12);
+      }
+
+      // --- D. Lower half: Midsole Foxing Tape + Crisp Double Black Pinstripes + Dark Gum Outsole ---
+      // Ring mapping: r0=502 (bottom), r1=462 (outsole lip), r2=423 (foxing bot), r3=384 (mid), r4=345 (upper pinstripe), r5=306 (top bevel), r6=266 (deck)
+      const wallGrad = sctx.createLinearGradient(0, 290, 0, 462);
+      wallGrad.addColorStop(0.0, egretShade);
+      wallGrad.addColorStop(0.14, egretLight);
+      wallGrad.addColorStop(0.84, egretBase);
+      wallGrad.addColorStop(1.0, egretShade);
+      sctx.fillStyle = wallGrad;
+      sctx.fillRect(0, 260, sw, 202);
+
+      // Subtle shadow crease where canvas upper meets rubber foxing
+      const creaseGrad = sctx.createLinearGradient(0, 260, 0, 314);
+      creaseGrad.addColorStop(0, 'rgba(28, 22, 18, 0.32)');
+      creaseGrad.addColorStop(1, 'rgba(28, 22, 18, 0)');
+      sctx.fillStyle = creaseGrad;
+      sctx.fillRect(0, 260, sw, 54);
+
+      // Iconic bold black Chuck 70 upper foxing pinstripe (at ring 4: y = 345)
+      sctx.fillStyle = '#15161a';
+      sctx.fillRect(0, 340, sw, 9);
+      // Subtle lower hairline foxing stripe (near ring 2: y = 418)
+      sctx.fillStyle = 'rgba(24, 24, 28, 0.48)';
+      sctx.fillRect(0, 417, sw, 3);
+
+      // Dark brown/gum vulcanized rubber outsole bottom edge (y: 456..512)
+      sctx.fillStyle = isBlack ? '#1f1e1d' : '#3a2417';
+      sctx.fillRect(0, 456, sw, sh - 456);
+      // Fine outsole traction notches along the edge
+      sctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+      for (let x = 0; x < sw; x += 12) {
+        sctx.fillRect(x, 460, 5, sh - 460);
+      }
+
+      if (sbctx) {
+        // Raised upper foxing molding lip + recessed black pinstripe groove
+        sbctx.fillStyle = '#b4b4b4';
+        sbctx.fillRect(0, 314, sw, 10);
+        sbctx.fillStyle = '#585858';
+        sbctx.fillRect(0, 340, sw, 9);
+        sbctx.fillStyle = '#a0a0a0';
+        sbctx.fillRect(0, 452, sw, 6);
+        sbctx.fillStyle = '#626262';
+        for (let x = 0; x < sw; x += 12) {
+          sbctx.fillRect(x, 460, 5, sh - 460);
+        }
+      }
+      if (srctx) {
+        // Matte grippy rubber outsole bottom (~0.78 -> rgb 198)
+        srctx.fillStyle = 'rgb(198, 198, 198)';
+        srctx.fillRect(0, 456, sw, sh - 456);
       }
 
       this.shoeSoleTexture.needsUpdate = true;
@@ -1650,137 +1755,267 @@ export class AvatarTextureSet {
       this.shoeSoleRoughnessTexture.needsUpdate = true;
     }
 
-    // 2. Heavyweight 12oz Duck Canvas Upper + Contrast Double Stitching + Heel Stay + Ankle Patch
+    // 2. Chuck 70 1024x512 Heavyweight 12oz Duck Canvas Upper Atlas:
+    //    - Lower 70% (y: 154..502): main canvas upper + razor-sharp double contrast white stitching
+    //    - Top-left 128x128 square (x: 16..144, y: 8..136): 1:1 circular medial All Star ankle patch
+    //    - Top-mid-left (x: 170..445, y: 8..138): clean woven canvas tongue with top binding stitch
+    //    - Top-mid-right (x: 470..722, y: 8..138): stitched eyestay facing strips
+    //    - Top-right (x: 748..1000, y: 8..138): double-stitched heel counter backstay spine
     const uctx = this.shoeUpperCanvas.getContext('2d');
     const ubctx = this.shoeUpperBumpCanvas.getContext('2d');
     const urctx = this.shoeUpperRoughnessCanvas.getContext('2d');
     if (uctx) {
       const uw = this.shoeUpperCanvas.width;
       const uh = this.shoeUpperCanvas.height;
-      // Rich dark espresso Chuck 70 brown canvas or deep classic black canvas
-      const baseCanvasHex = isBlack ? '#17191d' : '#43281b';
+      // Rich vintage dark-roast espresso brown Chuck 70 canvas or deep classic black canvas
+      const baseCanvasHex = isBlack ? '#191b20' : '#4b2d1d';
       uctx.fillStyle = baseCanvasHex;
       uctx.fillRect(0, 0, uw, uh);
 
       if (ubctx) {
-        ubctx.fillStyle = '#787878';
+        ubctx.fillStyle = '#7a7a7a';
         ubctx.fillRect(0, 0, uw, uh);
       }
       if (urctx) {
-        // Heavy matte duck canvas (~0.88 -> rgb 224)
+        // Matte 12oz woven duck canvas (~0.88 -> rgb 224)
         urctx.fillStyle = 'rgb(224, 224, 224)';
         urctx.fillRect(0, 0, uw, uh);
       }
 
-      // Woven canvas basket-weave texture across albedo + bump + roughness
-      for (let y = 0; y < uh; y += 4) {
+      // Crisp fine 12oz duck canvas basket-weave across the entire 1024x512 atlas
+      for (let y = 0; y < uh; y += 3) {
         uctx.fillStyle =
-          y % 8 === 0
+          y % 6 === 0
             ? isBlack
-              ? 'rgba(255,255,255,0.032)'
-              : 'rgba(255,236,216,0.042)'
-            : 'rgba(0,0,0,0.06)';
-        uctx.fillRect(0, y, uw, 2);
-
+              ? 'rgba(255,255,255,0.028)'
+              : 'rgba(255,234,210,0.036)'
+            : 'rgba(0,0,0,0.055)';
+        uctx.fillRect(0, y, uw, 1.5);
         if (ubctx) {
-          ubctx.fillStyle = y % 8 === 0 ? 'rgba(182,182,182,0.55)' : 'rgba(84,84,84,0.45)';
-          ubctx.fillRect(0, y, uw, 2);
+          ubctx.fillStyle = y % 6 === 0 ? 'rgba(176,176,176,0.48)' : 'rgba(88,88,88,0.42)';
+          ubctx.fillRect(0, y, uw, 1.5);
         }
       }
-      for (let x = 0; x < uw; x += 4) {
+      for (let x = 0; x < uw; x += 3) {
         uctx.fillStyle =
-          x % 8 === 0
+          x % 6 === 0
             ? isBlack
-              ? 'rgba(255,255,255,0.024)'
-              : 'rgba(255,238,220,0.032)'
-            : 'rgba(0,0,0,0.05)';
-        uctx.fillRect(x, 0, 2, uh);
-
+              ? 'rgba(255,255,255,0.022)'
+              : 'rgba(255,238,218,0.028)'
+            : 'rgba(0,0,0,0.048)';
+        uctx.fillRect(x, 0, 1.5, uh);
         if (ubctx) {
-          ubctx.fillStyle = x % 8 === 0 ? 'rgba(176,176,176,0.45)' : 'rgba(92,92,92,0.38)';
-          ubctx.fillRect(x, 0, 2, uh);
+          ubctx.fillStyle = x % 6 === 0 ? 'rgba(172,172,172,0.44)' : 'rgba(92,92,92,0.38)';
+          ubctx.fillRect(x, 0, 1.5, uh);
         }
       }
 
-      // Subtle heel stay reinforcement tape along rear seam (u=0 and u=1)
-      uctx.fillStyle = isBlack ? 'rgba(10, 11, 13, 0.34)' : 'rgba(30, 17, 10, 0.34)';
-      uctx.fillRect(0, 0, uw * 0.045, uh);
-      uctx.fillRect(uw * 0.955, 0, uw * 0.045, uh);
+      // Subtle natural ambient occlusion along the sole tuck (y: 462..512) and inner collar (y: 154..204)
+      const soleAo = uctx.createLinearGradient(0, 460, 0, 504);
+      soleAo.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      soleAo.addColorStop(1, 'rgba(0, 0, 0, 0.36)');
+      uctx.fillStyle = soleAo;
+      uctx.fillRect(0, 460, uw, 52);
 
-      // Iconic Chuck 70 fine contrast white double-stitching (collar, heel stay, winged quarter-panel arcs)
-      const drawStitchPaths = (targetCtx: CanvasRenderingContext2D, stroke: string, width: number) => {
+      const collarInsideAo = uctx.createLinearGradient(0, 154, 0, 206);
+      collarInsideAo.addColorStop(0, 'rgba(0, 0, 0, 0.42)');
+      collarInsideAo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      uctx.fillStyle = collarInsideAo;
+      uctx.fillRect(0, 154, uw, 52);
+
+      // --- A. Main Upper Razor-Sharp Chuck 70 Contrast Off-White Double Stitching ---
+      // Visible outer upper spans y: 203 (collar rim) to 502 (sole tuck)
+      const drawMainUpperStitches = (
+        targetCtx: CanvasRenderingContext2D,
+        stroke: string,
+        lineWidth: number
+      ) => {
         targetCtx.save();
         targetCtx.strokeStyle = stroke;
-        targetCtx.setLineDash([4, 3]);
-        targetCtx.lineWidth = width;
+        targetCtx.setLineDash([5, 3.5]);
+        targetCtx.lineWidth = lineWidth;
+        targetCtx.lineCap = 'round';
         targetCtx.beginPath();
-        // Top collar double seam
-        targetCtx.moveTo(0, uh * 0.14);
-        targetCtx.lineTo(uw, uh * 0.14);
-        targetCtx.moveTo(0, uh * 0.165);
-        targetCtx.lineTo(uw, uh * 0.165);
-        // Rear heel stay seam
-        targetCtx.moveTo(uw * 0.045, uh * 0.14);
-        targetCtx.lineTo(uw * 0.045, uh * 0.96);
-        targetCtx.moveTo(uw * 0.955, uh * 0.14);
-        targetCtx.lineTo(uw * 0.955, uh * 0.96);
-        // Side curved Chuck 70 quarter stitching (crisp narrow double row)
-        [0, 5].forEach((off) => {
-          targetCtx.moveTo(uw * 0.18 + off, uh * 0.94);
-          targetCtx.quadraticCurveTo(uw * 0.22 + off, uh * 0.65, uw * 0.31 + off * 0.5, uh * 0.48);
-          targetCtx.moveTo(uw * 0.82 - off, uh * 0.94);
-          targetCtx.quadraticCurveTo(uw * 0.78 - off, uh * 0.65, uw * 0.69 - off * 0.5, uh * 0.48);
+
+        // Top ankle collar binding double stitch (just below collar rim y = 203)
+        targetCtx.moveTo(0, 212);
+        targetCtx.lineTo(uw, 212);
+        targetCtx.moveTo(0, 219);
+        targetCtx.lineTo(uw, 219);
+
+        // Iconic sweeping Chuck 70 wing/quarter-panel double stitching on BOTH sides
+        [0, 5.5].forEach((off) => {
+          // Side A (u: 0.17 -> 0.415 sweeping cleanly into eyestay)
+          targetCtx.moveTo(uw * 0.175 + off, 492);
+          targetCtx.quadraticCurveTo(uw * 0.255 + off, 392, uw * 0.405 + off * 0.6, 326);
+          // Side B (u: 0.825 -> 0.585 sweeping cleanly into eyestay)
+          targetCtx.moveTo(uw * 0.825 - off, 492);
+          targetCtx.quadraticCurveTo(uw * 0.745 - off, 392, uw * 0.595 - off * 0.6, 326);
         });
+
+        // Crisp vertical bar-tack reinforcement seam at quarter curve
+        targetCtx.moveTo(uw * 0.365, 336);
+        targetCtx.lineTo(uw * 0.365, 354);
+        targetCtx.moveTo(uw * 0.635, 336);
+        targetCtx.lineTo(uw * 0.635, 354);
+
         targetCtx.stroke();
         targetCtx.setLineDash([]);
         targetCtx.restore();
       };
 
-      drawStitchPaths(uctx, 'rgba(242, 236, 224, 0.62)', 1.35);
-      if (ubctx) drawStitchPaths(ubctx, 'rgba(225, 225, 225, 0.82)', 1.8);
-      if (urctx) drawStitchPaths(urctx, 'rgb(198, 198, 198)', 1.6);
+      drawMainUpperStitches(uctx, 'rgba(244, 237, 224, 0.82)', 1.4);
+      if (ubctx) drawMainUpperStitches(ubctx, 'rgba(232, 232, 232, 0.88)', 1.9);
+      if (urctx) drawMainUpperStitches(urctx, 'rgb(196, 196, 196)', 1.7);
 
-      // Subtle classic circular medial ankle star-patch emblem on side quarter
-      [0.21, 0.79].forEach((ux) => {
-        const cx = uw * ux;
-        const cy = uh * 0.34;
-        uctx.save();
-        uctx.fillStyle = '#ece6d8';
-        uctx.beginPath();
-        uctx.arc(cx, cy, 22, 0, Math.PI * 2);
-        uctx.fill();
-        uctx.strokeStyle = '#1e3a5f';
-        uctx.lineWidth = 2.2;
-        uctx.beginPath();
-        uctx.arc(cx, cy, 17, 0, Math.PI * 2);
-        uctx.stroke();
-        uctx.fillStyle = '#1e3a5f';
-        uctx.beginPath();
-        for (let p = 0; p < 10; p++) {
-          const r = p % 2 === 0 ? 9.5 : 4.2;
-          const ang = -Math.PI / 2 + (p * Math.PI) / 5;
-          const px = cx + Math.cos(ang) * r;
-          const py = cy + Math.sin(ang) * r;
-          if (p === 0) uctx.moveTo(px, py);
-          else uctx.lineTo(px, py);
-        }
-        uctx.closePath();
-        uctx.fill();
-        uctx.restore();
+      // --- B. Top-Left 128x128 Square Tile (x: 16..144, y: 8..136): 1:1 Circular All Star Patch ---
+      const pcx = 80;
+      const pcy = 72;
+      const pRad = 57;
+      uctx.save();
+      // Cream stitched canvas patch disc
+      uctx.fillStyle = '#f2ecdf';
+      uctx.beginPath();
+      uctx.arc(pcx, pcy, pRad, 0, Math.PI * 2);
+      uctx.fill();
 
-        if (ubctx) {
-          ubctx.fillStyle = '#b4b4b4';
-          ubctx.beginPath();
-          ubctx.arc(cx, cy, 22, 0, Math.PI * 2);
-          ubctx.fill();
-        }
-        if (urctx) {
-          urctx.fillStyle = 'rgb(168, 168, 168)';
-          urctx.beginPath();
-          urctx.arc(cx, cy, 22, 0, Math.PI * 2);
-          urctx.fill();
-        }
-      });
+      // Fine perimeter sewing stitch ring
+      uctx.strokeStyle = 'rgba(130, 118, 100, 0.55)';
+      uctx.setLineDash([4, 3]);
+      uctx.lineWidth = 1.6;
+      uctx.beginPath();
+      uctx.arc(pcx, pcy, pRad - 4.5, 0, Math.PI * 2);
+      uctx.stroke();
+      uctx.setLineDash([]);
+
+      // Classic vintage navy double border ring
+      uctx.strokeStyle = '#1b355c';
+      uctx.lineWidth = 3.6;
+      uctx.beginPath();
+      uctx.arc(pcx, pcy, pRad - 11, 0, Math.PI * 2);
+      uctx.stroke();
+
+      uctx.strokeStyle = '#b91c1c';
+      uctx.lineWidth = 1.6;
+      uctx.beginPath();
+      uctx.arc(pcx, pcy, pRad - 17, 0, Math.PI * 2);
+      uctx.stroke();
+
+      // Center crisp 5-point Chuck Taylor All Star
+      uctx.fillStyle = '#1b355c';
+      uctx.beginPath();
+      for (let p = 0; p < 10; p++) {
+        const r = p % 2 === 0 ? 22 : 9.2;
+        const ang = -Math.PI / 2 + (p * Math.PI) / 5;
+        const sx = pcx + Math.cos(ang) * r;
+        const sy = pcy + Math.sin(ang) * r;
+        if (p === 0) uctx.moveTo(sx, sy);
+        else uctx.lineTo(sx, sy);
+      }
+      uctx.closePath();
+      uctx.fill();
+
+      // Classic top/bottom micro lettering
+      uctx.fillStyle = '#1b355c';
+      uctx.font = '800 9.5px Arial, sans-serif';
+      uctx.textAlign = 'center';
+      uctx.textBaseline = 'middle';
+      uctx.fillText('CONVERSE', pcx, pcy - 28);
+      uctx.fillStyle = '#991b1b';
+      uctx.font = '800 9px Arial, sans-serif';
+      uctx.fillText('ALL STAR', pcx, pcy + 29);
+      uctx.restore();
+
+      if (ubctx) {
+        ubctx.fillStyle = '#b8b8b8';
+        ubctx.beginPath();
+        ubctx.arc(pcx, pcy, pRad, 0, Math.PI * 2);
+        ubctx.fill();
+      }
+      if (urctx) {
+        urctx.fillStyle = 'rgb(172, 172, 172)';
+        urctx.beginPath();
+        urctx.arc(pcx, pcy, pRad, 0, Math.PI * 2);
+        urctx.fill();
+      }
+
+      // --- C. Top-Mid-Left Tile (x: 175..440, y: 12..135): Clean Recessed Tongue ---
+      // Soft side shadow along tongue borders so it sits recessed behind eyestays
+      const tgLeftAo = uctx.createLinearGradient(175, 0, 212, 0);
+      tgLeftAo.addColorStop(0, 'rgba(0, 0, 0, 0.34)');
+      tgLeftAo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      uctx.fillStyle = tgLeftAo;
+      uctx.fillRect(175, 10, 38, 130);
+
+      const tgRightAo = uctx.createLinearGradient(440, 0, 403, 0);
+      tgRightAo.addColorStop(0, 'rgba(0, 0, 0, 0.34)');
+      tgRightAo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      uctx.fillStyle = tgRightAo;
+      uctx.fillRect(402, 10, 38, 130);
+
+      // Subtle white top binding stitch along rounded tongue top (y = 20)
+      uctx.save();
+      uctx.strokeStyle = 'rgba(244, 237, 224, 0.72)';
+      uctx.setLineDash([5, 3]);
+      uctx.lineWidth = 1.6;
+      uctx.beginPath();
+      uctx.moveTo(182, 21);
+      uctx.lineTo(432, 21);
+      uctx.stroke();
+      uctx.restore();
+
+      // --- D. Top-Mid-Right Tile (x: 474..716, y: 12..135): Raised Stitched Eyestay Strips ---
+      // tu = 0 (x = 479) is inner throat edge; tu = 1 (x = 712) is outer stitched edge
+      const esInnerAo = uctx.createLinearGradient(474, 0, 498, 0);
+      esInnerAo.addColorStop(0, 'rgba(0, 0, 0, 0.32)');
+      esInnerAo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      uctx.fillStyle = esInnerAo;
+      uctx.fillRect(474, 10, 26, 130);
+
+      const esOuterAo = uctx.createLinearGradient(716, 0, 696, 0);
+      esOuterAo.addColorStop(0, 'rgba(0, 0, 0, 0.28)');
+      esOuterAo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      uctx.fillStyle = esOuterAo;
+      uctx.fillRect(696, 10, 22, 130);
+
+      const drawEyestayStitch = (targetCtx: CanvasRenderingContext2D, stroke: string, wLine: number) => {
+        targetCtx.save();
+        targetCtx.strokeStyle = stroke;
+        targetCtx.setLineDash([5, 3.5]);
+        targetCtx.lineWidth = wLine;
+        targetCtx.beginPath();
+        // Crisp outer edge stitch line
+        targetCtx.moveTo(695, 14);
+        targetCtx.lineTo(695, 134);
+        // Subtle inner throat reinforcement stitch
+        targetCtx.moveTo(494, 14);
+        targetCtx.lineTo(494, 134);
+        targetCtx.stroke();
+        targetCtx.setLineDash([]);
+        targetCtx.restore();
+      };
+      drawEyestayStitch(uctx, 'rgba(244, 237, 224, 0.84)', 1.8);
+      if (ubctx) drawEyestayStitch(ubctx, 'rgba(235, 235, 235, 0.9)', 2.4);
+
+      // --- E. Top-Right Tile (x: 752..994, y: 12..135): Double-Stitched Heel Counter Backstay ---
+      uctx.fillStyle = isBlack ? 'rgba(0, 0, 0, 0.16)' : 'rgba(24, 12, 6, 0.16)';
+      uctx.fillRect(752, 10, 242, 130);
+      const drawHeelStripStitch = (targetCtx: CanvasRenderingContext2D, stroke: string, wLine: number) => {
+        targetCtx.save();
+        targetCtx.strokeStyle = stroke;
+        targetCtx.setLineDash([5, 3.5]);
+        targetCtx.lineWidth = wLine;
+        targetCtx.beginPath();
+        [774, 784, 964, 974].forEach((sx) => {
+          targetCtx.moveTo(sx, 14);
+          targetCtx.lineTo(sx, 134);
+        });
+        targetCtx.stroke();
+        targetCtx.setLineDash([]);
+        targetCtx.restore();
+      };
+      drawHeelStripStitch(uctx, 'rgba(244, 237, 224, 0.8)', 1.7);
+      if (ubctx) drawHeelStripStitch(ubctx, 'rgba(235, 235, 235, 0.88)', 2.2);
 
       this.shoeUpperTexture.needsUpdate = true;
       this.shoeUpperBumpTexture.needsUpdate = true;

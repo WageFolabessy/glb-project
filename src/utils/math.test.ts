@@ -8,8 +8,9 @@ import {
 } from '../three/animations';
 import {
   buildMergedShoesGeometry,
+  evaluateChuck70LastShape,
+  getShoeUpperRingSpecs,
   sampleShoeUpperFrontSurface,
-  type ShoeUpperRingSpec,
 } from '../three/builders/accessoriesBuilder';
 import { buildMergedHairGeometry, createTaperedHairRibbon } from '../three/builders/hairBuilder';
 import { buildRiggedGLBArrayBuffer } from '../three/glbExporter';
@@ -200,14 +201,7 @@ describe('PBR material specs and Chuck 70 shoe UV mapping', () => {
     }
 
     // Verify zero floating shoelaces: perpendicular distance from sloped upper surface must stay <= 6mm
-    const upperSpecs: ShoeUpperRingSpec[] = [
-      { y: 0.023, rx: 0.0394, rz: 0.095, z: 0.044 },
-      { y: 0.037, rx: 0.0388, rz: 0.087, z: 0.036 },
-      { y: 0.051, rx: 0.0382, rz: 0.075, z: 0.024 },
-      { y: 0.066, rx: 0.0385, rz: 0.061, z: 0.011 },
-      { y: 0.082, rx: 0.0394, rz: 0.049, z: -0.002 },
-      { y: 0.096, rx: 0.0402, rz: 0.044, z: -0.005 },
-    ];
+    const upperSpecs = getShoeUpperRingSpecs(1.0);
     const leftFx = rig.boneDefs[BONE_IDX.LeftFoot].pos.x;
     const rightFx = rig.boneDefs[BONE_IDX.RightFoot].pos.x;
     const lacePos = shoes.laceGeo.attributes.position;
@@ -216,8 +210,9 @@ describe('PBR material specs and Chuck 70 shoe UV mapping', () => {
       const vx = lacePos.getX(i);
       const vy = lacePos.getY(i);
       const vz = lacePos.getZ(i);
-      const fx = vx >= 0 ? leftFx : rightFx;
-      const surf = sampleShoeUpperFrontSurface(upperSpecs, fx, vy, vx - fx);
+      const isLeft = vx >= 0;
+      const fx = isLeft ? leftFx : rightFx;
+      const surf = sampleShoeUpperFrontSurface(upperSpecs, fx, vy, vx - fx, isLeft ? 1 : -1);
       const normalGap = Math.abs(
         (vx - surf.point.x) * surf.normal.x +
           (vy - surf.point.y) * surf.normal.y +
@@ -229,6 +224,44 @@ describe('PBR material specs and Chuck 70 shoe UV mapping', () => {
       maxNormalGap <= 0.006,
       `Shoelace floats too far from upper surface: ${maxNormalGap.toFixed(4)}m`
     );
+
+    // Verify anatomical left/right Chuck 70 medial arch asymmetry & exact mirror parity
+    const leftMedial = evaluateChuck70LastShape(1, 0, 1, 0).rxMul;
+    const leftLateral = evaluateChuck70LastShape(-1, 0, 1, 0).rxMul;
+    const rightMedial = evaluateChuck70LastShape(-1, 0, -1, 0).rxMul;
+    const rightLateral = evaluateChuck70LastShape(1, 0, -1, 0).rxMul;
+    assert.ok(leftMedial < leftLateral, 'Medial arch waist tucks inward compared to lateral side');
+    assert.ok(Math.abs(leftMedial - rightMedial) < 1e-6, 'Left and right shoes mirror medially');
+    assert.ok(Math.abs(leftLateral - rightLateral) < 1e-6, 'Left and right shoes mirror laterally');
+
+    // Verify 6 pairs of eyelets + 2 medial vents + 2 aglet tips per shoe = 32 hardware parts
+    assert.equal(shoes.hardwareParts.length, 32);
+
+    // Verify outward vertex normals on glossy toe cap (+Y/+Z) and rear heel license plate (-Z)
+    const solePos = shoes.soleGeo.attributes.position;
+    const soleNorm = shoes.soleGeo.attributes.normal;
+    let toeCapCount = 0;
+    let toeCapOutward = 0;
+    let heelPlateCount = 0;
+    let heelPlateOutward = 0;
+    for (let i = 0; i < solePos.count; i++) {
+      const y = solePos.getY(i);
+      const z = solePos.getZ(i);
+      const ny = soleNorm.getY(i);
+      const nz = soleNorm.getZ(i);
+      if (y > 0.028 && z > 0.13) {
+        toeCapCount++;
+        if (ny > 0 && nz > 0) toeCapOutward++;
+      }
+      if (y > 0.008 && y < 0.02 && z < -0.059) {
+        heelPlateCount++;
+        if (nz < -0.5) heelPlateOutward++;
+      }
+    }
+    assert.ok(toeCapCount > 20, 'Toe cap vertices present');
+    assert.ok(toeCapOutward / toeCapCount > 0.95, 'Toe cap normals face outward (+Y/+Z)');
+    assert.ok(heelPlateCount > 10, 'Heel license plate vertices present');
+    assert.ok(heelPlateOutward / heelPlateCount > 0.95, 'Heel plate normals face outward (-Z)');
   });
 });
 

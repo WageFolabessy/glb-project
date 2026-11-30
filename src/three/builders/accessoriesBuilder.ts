@@ -30,6 +30,7 @@ export interface ShoeUpperRingSpec {
   rx: number;
   rz: number;
   z: number;
+  v: number;
 }
 
 export interface ShoeSurfaceSample {
@@ -38,58 +39,247 @@ export interface ShoeSurfaceSample {
 }
 
 /**
+ * Shared anatomical Chuck 70 sneaker last contour so outsole, foxing tape,
+ * diamond toe bumper, glossy toe cap, and canvas upper align to the millimeter.
+ * side = +1 for Left foot (+x), side = -1 for Right foot (-x).
+ */
+export function evaluateChuck70LastShape(
+  sinT: number,
+  cosT: number,
+  side: number,
+  vBlend = 0
+): { rxMul: number; rzMul: number; radialAdd: number } {
+  const front = Math.max(0, -cosT);
+  const heel = Math.max(0, cosT);
+  const midfoot = Math.exp(-Math.pow((cosT - 0.1) / 0.44, 2));
+  const isMedial = Math.max(0, sinT * side);
+  const isLateral = Math.max(0, -sinT * side);
+
+  // Tapered heel cup, subtle inward medial arch waist, and sleek Chuck 70 almond toe
+  const soleInfluence = 1 - smoothstep(0.32, 0.85, vBlend);
+  const heelTaper = 1.0 - heel * (0.19 * soleInfluence + 0.08 * (1 - soleInfluence));
+  const almondToe = 1.0 - Math.pow(front, 2.35) * (0.085 * soleInfluence + 0.03 * (1 - soleInfluence));
+  const archWaist = 1.0 - midfoot * soleInfluence * (isMedial * 0.085 + isLateral * 0.025);
+
+  return {
+    rxMul: heelTaper * almondToe * archWaist,
+    rzMul: 1.0,
+    radialAdd: 0,
+  };
+}
+
+export function getShoeUpperRingSpecs(wFactor: number): ShoeUpperRingSpec[] {
+  return [
+    { y: 0.0245, rx: 0.0402, rz: 0.1152, z: 0.058, v: 0.0 },
+    { y: 0.0335, rx: 0.0396, rz: 0.1035, z: 0.046, v: 0.16 },
+    { y: 0.043, rx: 0.039, rz: 0.088, z: 0.0305, v: 0.32 },
+    { y: 0.0545, rx: 0.0384, rz: 0.0725, z: 0.017, v: 0.5 },
+    { y: 0.068, rx: 0.0382 * wFactor, rz: 0.058, z: 0.006, v: 0.68 },
+    { y: 0.0825, rx: 0.0388 * wFactor, rz: 0.0475 * wFactor, z: -0.002, v: 0.85 },
+    { y: 0.0965, rx: 0.0396 * wFactor, rz: 0.0435 * wFactor, z: -0.005, v: 1.0 },
+  ];
+}
+
+function interpolateUpperRing(
+  rings: ReadonlyArray<ShoeUpperRingSpec>,
+  y: number
+): { y: number; rx: number; rz: number; z: number; v: number } {
+  const first = rings[0];
+  const last = rings[rings.length - 1];
+  const clampedY = Math.min(Math.max(y, first.y), last.y);
+
+  let r0 = first;
+  let r1 = last;
+  for (let i = 0; i < rings.length - 1; i++) {
+    if (clampedY >= rings[i].y && clampedY <= rings[i + 1].y) {
+      r0 = rings[i];
+      r1 = rings[i + 1];
+      break;
+    }
+  }
+  const span = Math.max(r1.y - r0.y, 1e-6);
+  const t = (clampedY - r0.y) / span;
+  return {
+    y: clampedY,
+    rx: r0.rx + (r1.rx - r0.rx) * t,
+    rz: r0.rz + (r1.rz - r0.rz) * t,
+    z: r0.z + (r1.z - r0.z) * t,
+    v: r0.v + (r1.v - r0.v) * t,
+  };
+}
+
+/**
+ * Samples the exact 360-degree surface point and outward normal on the Chuck 70
+ * canvas upper loft at polar angle `theta` (0 = rear heel, PI = front toe).
+ */
+export function sampleShoeUpperSurfaceAtAngle(
+  rings: ReadonlyArray<ShoeUpperRingSpec>,
+  fx: number,
+  y: number,
+  theta: number,
+  side = 1
+): ShoeSurfaceSample {
+  const samplePt = (sy: number, st: number): THREE.Vector3 => {
+    const ring = interpolateUpperRing(rings, sy);
+    const sinT = Math.sin(st);
+    const cosT = Math.cos(st);
+    const shape = evaluateChuck70LastShape(sinT, cosT, side, ring.v);
+    const px = fx - sinT * ring.rx * shape.rxMul;
+    const pz = ring.z - cosT * ring.rz * shape.rzMul;
+    return new THREE.Vector3(px, ring.y, pz);
+  };
+
+  const point = samplePt(y, theta);
+  const epsT = 0.025;
+  const epsY = 0.0015;
+  const pTm = samplePt(y, theta - epsT);
+  const pTp = samplePt(y, theta + epsT);
+  const pYm = samplePt(y - epsY, theta);
+  const pYp = samplePt(y + epsY, theta);
+
+  const tt = pTp.sub(pTm);
+  const ty = pYp.sub(pYm);
+  if (tt.lengthSq() > 1e-14) tt.normalize();
+  if (ty.lengthSq() > 1e-14) ty.normalize();
+  const normal = new THREE.Vector3().crossVectors(ty, tt);
+  if (normal.lengthSq() < 1e-10) {
+    normal.set(-Math.sin(theta), 0.35, -Math.cos(theta));
+  }
+  normal.normalize();
+  // Ensure normal points outward from ring centerline
+  const ringMid = interpolateUpperRing(rings, y);
+  const radial = new THREE.Vector3(point.x - fx, 0, point.z - ringMid.z);
+  if (normal.dot(radial) < 0) {
+    normal.negate();
+  }
+
+  return { point, normal };
+}
+
+/**
  * Samples the exact front instep surface point and outward normal on the Chuck 70
- * canvas upper loft so tongue, eyelets, and shoelaces sit flush with zero floating gap.
+ * canvas upper loft for a given horizontal offset `relX`, so tongue, eyestays,
+ * eyelets, and flat woven shoelaces sit flush with zero floating gap.
  */
 export function sampleShoeUpperFrontSurface(
   rings: ReadonlyArray<ShoeUpperRingSpec>,
   fx: number,
   y: number,
-  relX: number
+  relX: number,
+  side = 1
 ): ShoeSurfaceSample {
-  const samplePointOnly = (sy: number, sdx: number): THREE.Vector3 => {
-    const first = rings[0];
-    const last = rings[rings.length - 1];
-    const clampedY = Math.min(Math.max(sy, first.y), last.y);
-
-    let r0 = first;
-    let r1 = last;
-    for (let i = 0; i < rings.length - 1; i++) {
-      if (clampedY >= rings[i].y && clampedY <= rings[i + 1].y) {
-        r0 = rings[i];
-        r1 = rings[i + 1];
-        break;
-      }
-    }
-    const span = Math.max(r1.y - r0.y, 1e-6);
-    const t = (clampedY - r0.y) / span;
-    const cz = r0.z + (r1.z - r0.z) * t;
-    const rx = r0.rx + (r1.rx - r0.rx) * t;
-    const rz = r0.rz + (r1.rz - r0.rz) * t;
-
-    const ux = Math.min(Math.max(sdx / Math.max(rx, 1e-5), -0.96), 0.96);
-    const uz = Math.sqrt(Math.max(0, 1 - ux * ux));
-    return new THREE.Vector3(fx + ux * rx, clampedY, cz + rz * uz);
-  };
-
-  const point = samplePointOnly(y, relX);
-  const epsX = 0.0015;
-  const epsY = 0.0015;
-  const pXm = samplePointOnly(y, relX - epsX);
-  const pXp = samplePointOnly(y, relX + epsX);
-  const pYm = samplePointOnly(y - epsY, relX);
-  const pYp = samplePointOnly(y + epsY, relX);
-
-  const tx = pXp.sub(pXm);
-  const ty = pYp.sub(pYm);
-  const normal = new THREE.Vector3().crossVectors(tx, ty);
-  if (normal.lengthSq() < 1e-10) {
-    normal.set(0, 0.72, 0.69);
+  const ring = interpolateUpperRing(rings, y);
+  // Solve monotonically increasing x(theta) on front half theta in [PI * 0.54, PI * 1.46]
+  let lo = Math.PI * 0.54;
+  let hi = Math.PI * 1.46;
+  for (let iter = 0; iter < 12; iter++) {
+    const mid = 0.5 * (lo + hi);
+    const sinM = Math.sin(mid);
+    const cosM = Math.cos(mid);
+    const shape = evaluateChuck70LastShape(sinM, cosM, side, ring.v);
+    const xMid = -sinM * ring.rx * shape.rxMul;
+    if (xMid < relX) lo = mid;
+    else hi = mid;
   }
-  normal.normalize();
-  if (normal.z < 0) normal.negate();
+  const theta = 0.5 * (lo + hi);
+  return sampleShoeUpperSurfaceAtAngle(rings, fx, y, theta, side);
+}
 
-  return { point, normal };
+/**
+ * Builds a flat braided cotton shoelace ribbon (elliptical flat cross-section)
+ * swept along `points` with cross-section aligned directly to the shoe instep
+ * surface normals so laces lie flat, clean, and twist-free.
+ */
+function buildFlatLaceRibbon(
+  points: THREE.Vector3[],
+  normals: THREE.Vector3[],
+  halfWidth: number,
+  halfThick: number,
+  lengthSegs = 14,
+  radialSegs = 8
+): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal', 0.5);
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const nRings = lengthSegs + 1;
+  const stride = radialSegs + 1;
+  const tangent = new THREE.Vector3();
+  const up = new THREE.Vector3();
+  const side = new THREE.Vector3();
+
+  for (let i = 0; i <= lengthSegs; i++) {
+    const u = i / lengthSegs;
+    const center = curve.getPointAt(u);
+    curve.getTangentAt(u, tangent).normalize();
+
+    // Interpolate surface normal cleanly along the path
+    const nf = u * (normals.length - 1);
+    const nIdx = Math.min(Math.floor(nf), normals.length - 2);
+    const nFrac = nf - nIdx;
+    up.copy(normals[nIdx]).lerp(normals[nIdx + 1], nFrac).normalize();
+
+    // Orthogonalize ribbon frame so flat face lies parallel to shoe instep
+    side.crossVectors(tangent, up);
+    if (side.lengthSq() < 1e-8) {
+      side.set(1, 0, 0);
+    } else {
+      side.normalize();
+    }
+    up.crossVectors(side, tangent).normalize();
+
+    // Gently narrow very tips so ends seat crisply inside metal eyelets
+    const endPinch = 0.78 + 0.22 * Math.sin(u * Math.PI);
+    const hw = halfWidth * endPinch;
+    const ht = halfThick;
+
+    for (let j = 0; j <= radialSegs; j++) {
+      const ang = (j / radialSegs) * Math.PI * 2;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const px = center.x + side.x * (ca * hw) + up.x * (sa * ht);
+      const py = center.y + side.y * (ca * hw) + up.y * (sa * ht);
+      const pz = center.z + side.z * (ca * hw) + up.z * (sa * ht);
+      positions.push(px, py, pz);
+      uvs.push(u * 2.5, j / radialSegs);
+    }
+  }
+
+  for (let i = 0; i < nRings - 1; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * stride + j;
+      const b = a + 1;
+      const c = (i + 1) * stride + j;
+      const d = c + 1;
+      indices.push(a, c, d, a, d, b);
+    }
+  }
+
+  // Cap both ends cleanly
+  const startCapIdx = positions.length / 3;
+  const p0 = curve.getPointAt(0);
+  positions.push(p0.x, p0.y, p0.z);
+  uvs.push(0, 0.5);
+  for (let j = 0; j < radialSegs; j++) {
+    indices.push(startCapIdx, j + 1, j);
+  }
+
+  const endCapIdx = positions.length / 3;
+  const p1 = curve.getPointAt(1);
+  positions.push(p1.x, p1.y, p1.z);
+  uvs.push(1, 0.5);
+  const lastRow = (nRings - 1) * stride;
+  for (let j = 0; j < radialSegs; j++) {
+    indices.push(endCapIdx, lastRow + j, lastRow + j + 1);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 export function buildMergedShoesGeometry(
@@ -103,6 +293,8 @@ export function buildMergedShoesGeometry(
   const sockParts: THREE.BufferGeometry[] = [];
   const hardwareParts: THREE.BufferGeometry[] = [];
   const bones = rig.boneDefs;
+
+  const upperOuterSpecs = getShoeUpperRingSpecs(wFactor);
 
   [1, -1].forEach((side) => {
     const isLeft = side === 1;
@@ -127,6 +319,7 @@ export function buildMergedShoesGeometry(
       ];
     };
 
+    // 1. Ethnic patterned socks tucked cleanly inside shoe collar & denim cuff
     const sockRings = [
       { center: new THREE.Vector3(fx, 0.048 * hRatio, -0.005), rx: 0.027 * wFactor, rz: 0.029 * wFactor },
       { center: new THREE.Vector3(fx, 0.088 * hRatio, -0.005), rx: 0.032 * wFactor, rz: 0.034 * wFactor },
@@ -143,67 +336,134 @@ export function buildMergedShoesGeometry(
     });
     sockParts.push(sockGeo);
 
-    const soleShapeFn = (_theta: number, _v: number, _sinT: number, cosT: number) => {
-      const taperHeel = cosT > 0 ? 1.0 - cosT * 0.17 : 1.0;
-      const almondToe = cosT < 0 ? 1.0 - Math.pow(-cosT, 3) * 0.05 : 1.0;
-      return { rxMul: taperHeel * almondToe, rzMul: 1.0, radialAdd: 0 };
-    };
-    const soleRings = [
-      { y: 0.0, rx: 0.0395, rz: 0.114, z: 0.061 },
-      { y: 0.004, rx: 0.0415, rz: 0.117, z: 0.061 },
-      { y: 0.021, rx: 0.0415, rz: 0.117, z: 0.061 },
-      { y: 0.025, rx: 0.0402, rz: 0.115, z: 0.061 },
-    ].map((sr) => ({
+    // 2. Sculpted Multi-Profile Vulcanized Midsole + Dark Gum Outsole Rim
+    const soleShapeFn = (_theta: number, _v: number, sinT: number, cosT: number) =>
+      evaluateChuck70LastShape(sinT, cosT, side, 0);
+
+    const soleRingDefs = [
+      { y: 0.0, rx: 0.0402, rz: 0.1162, z: 0.058 },
+      { y: 0.0032, rx: 0.042, rz: 0.1186, z: 0.058 },
+      { y: 0.0046, rx: 0.0426, rz: 0.1194, z: 0.058 },
+      { y: 0.014, rx: 0.0424, rz: 0.119, z: 0.058 },
+      { y: 0.0228, rx: 0.0428, rz: 0.1196, z: 0.058 },
+      { y: 0.026, rx: 0.0412, rz: 0.1174, z: 0.058 },
+      { y: 0.0265, rx: 0.0372, rz: 0.1112, z: 0.058 },
+    ];
+    const soleRings = soleRingDefs.map((sr) => ({
       center: new THREE.Vector3(fx, sr.y, sr.z),
       rx: sr.rx,
       rz: sr.rz,
       shapeFn: soleShapeFn,
     }));
-    const soleGeo = createOrganicLoft(soleRings, 30, { capBottom: true, capTop: true });
-    // Map midsole wall onto lower canvas half (CanvasTexture flipY=true: v=0 -> bottom, v=0.49 -> wall top)
-    remapUVsToRect(soleGeo, 0.0, 1.0, 0.02, 0.49);
+    const soleGeo = createOrganicLoft(soleRings, 36, { capBottom: true, capTop: true });
+    // Map outsole + glossy foxing wall onto lower half of 1024x512 shoeSoleCanvas (v in [0.02, 0.48])
+    remapUVsToRect(soleGeo, 0.0, 1.0, 0.02, 0.48);
     attachSkinWeights(soleGeo, footWeightFn);
     soleParts.push(soleGeo);
 
-    const bumperRings = [
-      { y: 0.004, rx: 0.0418, rz: 0.118, z: 0.061 },
-      { y: 0.014, rx: 0.0424, rz: 0.1188, z: 0.061 },
-      { y: 0.023, rx: 0.0412, rz: 0.1168, z: 0.061 },
-    ].map((br) => ({
-      center: new THREE.Vector3(fx, br.y, br.z),
-      rx: br.rx,
-      rz: br.rz,
-      shapeFn: soleShapeFn,
-    }));
-    const bumperGeo = createOrganicLoft(bumperRings, 14, {
-      arcStart: Math.PI * 0.72,
-      arcLength: Math.PI * 0.56,
-    });
-    // Align front rubber toe bumper directly onto the diamond-knurled region of shoeSoleTexture
-    remapUVsToRect(bumperGeo, 0.3, 0.7, 0.05, 0.38);
+    // 3. Seamless Tapered Diamond-Knurled Rubber Toe Bumper (zero harsh side cut)
+    const bumperArcStart = Math.PI * 0.72;
+    const bumperArcLen = Math.PI * 0.56;
+    const bmpSegU = 24;
+    const bmpProfile = [
+      { y: 0.004, radMul: 0.3, v: 0.0 },
+      { y: 0.0056, radMul: 0.95, v: 0.14 },
+      { y: 0.014, radMul: 1.0, v: 0.5 },
+      { y: 0.0226, radMul: 0.96, v: 0.86 },
+      { y: 0.0246, radMul: 0.25, v: 1.0 },
+    ];
+    const bmpStride = bmpSegU + 1;
+    const bmpPos: number[] = [];
+    const bmpUv: number[] = [];
+    const bmpIdx: number[] = [];
+    for (let iv = 0; iv < bmpProfile.length; iv++) {
+      const bp = bmpProfile[iv];
+      for (let iu = 0; iu <= bmpSegU; iu++) {
+        const tu = iu / bmpSegU;
+        const theta = bumperArcStart + tu * bumperArcLen;
+        const sinT = Math.sin(theta);
+        const cosT = Math.cos(theta);
+        const shape = evaluateChuck70LastShape(sinT, cosT, side, 0);
+        // Smooth sine-taper to 0 at both side ends so bumper blends seamlessly into foxing wall
+        const sideTaper = Math.pow(Math.sin(tu * Math.PI), 0.48);
+        const proud = 0.00145 * bp.radMul * sideTaper;
+        const px = fx - sinT * (0.0425 * shape.rxMul + proud);
+        const pz = 0.058 - cosT * (0.1192 * shape.rzMul + proud);
+        bmpPos.push(px, bp.y, pz);
+        bmpUv.push(tu, bp.v);
+      }
+    }
+    for (let iv = 0; iv < bmpProfile.length - 1; iv++) {
+      for (let iu = 0; iu < bmpSegU; iu++) {
+        const a = iv * bmpStride + iu;
+        const b = a + 1;
+        const c = (iv + 1) * bmpStride + iu;
+        const d = c + 1;
+        // Outward (+Z) winding: (b - a) x (c - a) = (+X) x (+Y) = +Z
+        bmpIdx.push(a, b, d, a, d, c);
+      }
+    }
+    const bumperGeo = new THREE.BufferGeometry();
+    bumperGeo.setAttribute('position', new THREE.Float32BufferAttribute(bmpPos, 3));
+    bumperGeo.setAttribute('uv', new THREE.Float32BufferAttribute(bmpUv, 2));
+    bumperGeo.setIndex(bmpIdx);
+    bumperGeo.computeVertexNormals();
+    // Map cleanly to dedicated high-res diamond-knurled bumper tile on shoeSoleCanvas
+    remapUVsToRect(bumperGeo, 0.51, 0.83, 0.55, 0.95);
     attachSkinWeights(bumperGeo, footWeightFn);
     soleParts.push(bumperGeo);
 
-    const rSegs = 8;
-    const aSegs = 18;
+    // 4. Sleek Contour-Matched Glossy Chuck 70 Rubber Toe Cap (exact perimeter fit, zero overhang)
+    const tcArcStart = Math.PI * 0.69;
+    const tcArcEnd = Math.PI * 1.31;
+    const rSegs = 10;
+    const aSegs = 24;
     const tcStride = aSegs + 1;
     const tcPos: number[] = [];
     const tcUv: number[] = [];
     const tcIdx: number[] = [];
     for (let ir = 0; ir <= rSegs; ir++) {
-      const rf = ir / rSegs;
+      const rf = ir / rSegs; // 0 = rear vamp smile seam, 1 = front midsole bevel rim
       for (let ia = 0; ia <= aSegs; ia++) {
         const af = ia / aSegs;
-        const ang = (af - 0.5) * Math.PI;
-        const cosA = Math.cos(ang);
-        const sinA = Math.sin(ang);
-        const x = fx + sinA * 0.0396 * Math.pow(rf, 0.86);
-        const z = 0.114 + cosA * 0.0615 * rf;
-        const domeProfile = Math.cos(rf * Math.PI * 0.5);
-        const archH = 0.0195 * Math.pow(Math.max(0, domeProfile), 0.84);
-        const y = 0.0235 + archH;
-        tcPos.push(x, y, z);
-        tcUv.push(af, rf);
+        const theta = tcArcStart + af * (tcArcEnd - tcArcStart);
+        const sinT = Math.sin(theta);
+        const cosT = Math.cos(theta);
+        const centerFactor = Math.sin(af * Math.PI); // 0 at left/right corners, 1 at center toe
+
+        // Outer rim sits flush on midsole top bevel
+        const soleShape = evaluateChuck70LastShape(sinT, cosT, side, 0);
+        const rimX = fx - sinT * (0.0414 * soleShape.rxMul);
+        const rimZ = 0.058 - cosT * (0.1176 * soleShape.rzMul);
+        const rimY = 0.0252;
+
+        // Rear smile seam hugs the canvas vamp cleanly (0.0428 at center, tapering down to rim at sides)
+        const rearY = rimY + 0.0176 * Math.pow(centerFactor, 0.72);
+        const rearSurf = sampleShoeUpperSurfaceAtAngle(upperOuterSpecs, fx, rearY, theta, side);
+        const rearPt = rearSurf.point.clone().addScaledVector(rearSurf.normal, 0.00085);
+
+        // Smooth convex Chuck 70 toe-cap dome interpolation
+        const easeRf = Math.pow(rf, 0.94);
+        let px = rearPt.x + (rimX - rearPt.x) * easeRf;
+        let pz = rearPt.z + (rimZ - rearPt.z) * easeRf;
+        const baseY = rearPt.y + (rimY - rearPt.y) * Math.pow(rf, 1.32);
+        const domeLift = Math.sin(rf * Math.PI) * 0.0044 * Math.pow(centerFactor, 0.85);
+        // Subtle crisp rolled rubber tuck along the rear edge
+        const rearRoll = (1 - smoothstep(0, 0.14, rf)) * -0.0006;
+        let py = baseY + domeLift + rearRoll;
+
+        // Keep dome cleanly outside the canvas upper underneath (zero brown bleed-through)
+        if (rf > 0.04 && rf < 0.96) {
+          const underSurf = sampleShoeUpperSurfaceAtAngle(upperOuterSpecs, fx, Math.max(py, 0.0245), theta, side);
+          const minZ = underSurf.point.z + 0.0016 * Math.max(0.25, centerFactor);
+          if (pz < minZ) {
+            pz = minZ;
+          }
+          px += -sinT * Math.sin(rf * Math.PI) * 0.0011 * (1 - centerFactor * 0.45);
+        }
+
+        tcPos.push(px, py, pz);
+        tcUv.push(af, 1 - rf);
       }
     }
     for (let ir = 0; ir < rSegs; ir++) {
@@ -212,6 +472,7 @@ export function buildMergedShoesGeometry(
         const b = a + 1;
         const c = (ir + 1) * tcStride + ia;
         const d = c + 1;
+        // Outward (+Y/+Z) winding: (c - a) x (b - a) = (0,-1,+1) x (+1,0,0) = (0,+1,+1)
         tcIdx.push(a, c, d, a, d, b);
       }
     }
@@ -220,40 +481,80 @@ export function buildMergedShoesGeometry(
     toeCapGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tcUv, 2));
     toeCapGeo.setIndex(tcIdx);
     toeCapGeo.computeVertexNormals();
-    // Map smooth glossy rubber toe cap onto clean upper half of shoeSoleTexture (v in [0.55, 0.96])
-    remapUVsToRect(toeCapGeo, 0.06, 0.94, 0.55, 0.96);
+    // Map smooth glossy toe cap onto upper-left clean rubber region of shoeSoleCanvas
+    remapUVsToRect(toeCapGeo, 0.03, 0.46, 0.55, 0.95);
     attachSkinWeights(toeCapGeo, footWeightFn);
     soleParts.push(toeCapGeo);
 
-    const upperOuterSpecs: ShoeUpperRingSpec[] = [
-      { y: 0.023, rx: 0.0394, rz: 0.095, z: 0.044 },
-      { y: 0.037, rx: 0.0388, rz: 0.087, z: 0.036 },
-      { y: 0.051, rx: 0.0382, rz: 0.075, z: 0.024 },
-      { y: 0.066, rx: 0.0385 * wFactor, rz: 0.061, z: 0.011 },
-      { y: 0.082, rx: 0.0394 * wFactor, rz: 0.049 * wFactor, z: -0.002 },
-      { y: 0.096, rx: 0.0402 * wFactor, rz: 0.044 * wFactor, z: -0.005 },
-    ];
+    // 5. Authentic 3D Vintage Black Chuck 70 Rear Heel License Plate
+    const hpSegU = 8;
+    const hpSegV = 4;
+    const hpStride = hpSegU + 1;
+    const hpPos: number[] = [];
+    const hpUv: number[] = [];
+    const hpIdx: number[] = [];
+    const hpHalfArc = 0.24; // ~16mm crisp curved black badge on rear foxing
+    const hpYMin = 0.0056;
+    const hpYMax = 0.0218;
+    for (let iv = 0; iv <= hpSegV; iv++) {
+      const tv = iv / hpSegV;
+      const py = hpYMin + tv * (hpYMax - hpYMin);
+      const edgeBevelV = Math.sin(tv * Math.PI);
+      for (let iu = 0; iu <= hpSegU; iu++) {
+        const tu = iu / hpSegU;
+        const theta = (tu * 2 - 1) * hpHalfArc;
+        const sinT = Math.sin(theta);
+        const cosT = Math.cos(theta);
+        const shape = evaluateChuck70LastShape(sinT, cosT, side, 0);
+        const edgeBevelU = Math.sin(tu * Math.PI);
+        const proud = 0.00045 + 0.00075 * Math.min(1, Math.sqrt(edgeBevelU * edgeBevelV) * 1.45);
+        const px = fx - sinT * (0.0424 * shape.rxMul + proud);
+        const pz = 0.058 - cosT * (0.1192 * shape.rzMul + proud);
+        hpPos.push(px, py, pz);
+        hpUv.push(tu, tv);
+      }
+    }
+    for (let iv = 0; iv < hpSegV; iv++) {
+      for (let iu = 0; iu < hpSegU; iu++) {
+        const a = iv * hpStride + iu;
+        const b = a + 1;
+        const c = (iv + 1) * hpStride + iu;
+        const d = c + 1;
+        // Outward (-Z) winding at rear heel: (b - a) x (c - a) = (-X) x (+Y) = -Z
+        hpIdx.push(a, b, d, a, d, c);
+      }
+    }
+    const heelPlateGeo = new THREE.BufferGeometry();
+    heelPlateGeo.setAttribute('position', new THREE.Float32BufferAttribute(hpPos, 3));
+    heelPlateGeo.setAttribute('uv', new THREE.Float32BufferAttribute(hpUv, 2));
+    heelPlateGeo.setIndex(hpIdx);
+    heelPlateGeo.computeVertexNormals();
+    remapUVsToRect(heelPlateGeo, 0.875, 0.985, 0.56, 0.94);
+    attachSkinWeights(heelPlateGeo, footWeightFn);
+    soleParts.push(heelPlateGeo);
+
+    // 6. Sculpted Anatomical 12oz Duck Canvas Upper
     const upperRings = [
       ...upperOuterSpecs,
-      { y: 0.094, rx: 0.0352 * wFactor, rz: 0.0385 * wFactor, z: -0.005 },
+      { y: 0.094, rx: 0.0345 * wFactor, rz: 0.038 * wFactor, z: -0.005, v: 1.0 },
     ].map((ur) => ({
       center: new THREE.Vector3(fx, ur.y, ur.z),
       rx: ur.rx,
       rz: ur.rz,
-      shapeFn: (_theta: number, _v: number, _sinT: number, cosT: number) => {
-        const heelNarrow = cosT > 0 ? 1.0 - cosT * 0.08 : 1.0;
-        return { rxMul: heelNarrow, rzMul: 1.0, radialAdd: 0 };
-      },
+      shapeFn: (_theta: number, _v: number, sinT: number, cosT: number) =>
+        evaluateChuck70LastShape(sinT, cosT, side, ur.v),
     }));
-    const upperGeo = createOrganicLoft(upperRings, 28);
+    const upperGeo = createOrganicLoft(upperRings, 36);
+    // Map main canvas upper onto lower 70% of 1024x512 shoeUpperCanvas (crisp 2.9:1 ratio)
+    remapUVsToRect(upperGeo, 0.0, 1.0, 0.02, 0.7);
     attachSkinWeights(upperGeo, footWeightFn);
     upperParts.push(upperGeo);
 
-    // Build tongue strictly hugging the exact curved front surface of upperGeo (zero air gap)
-    const tongueMinY = 0.0415;
-    const tongueMaxY = 0.095;
+    // 7. Recessed Canvas Tongue peeking smoothly above collar & hugging exact front contour
+    const tongueMinY = 0.041;
+    const tongueMaxY = 0.0985;
     const tgSegU = 10;
-    const tgSegV = 12;
+    const tgSegV = 14;
     const tgStride = tgSegU + 1;
     const tgPos: number[] = [];
     const tgUv: number[] = [];
@@ -261,15 +562,17 @@ export function buildMergedShoesGeometry(
     for (let iv = 0; iv <= tgSegV; iv++) {
       const tv = iv / tgSegV;
       const y = tongueMinY + tv * (tongueMaxY - tongueMinY);
-      const halfW = 0.0155 + tv * 0.0042;
-      const tipRoll = smoothstep(0.88, 1.0, tv) * 0.0007;
+      const halfW = (0.0135 + tv * 0.0046) * (1 - smoothstep(0.86, 1.0, tv) * 0.24);
+      const topOutwardCurl = smoothstep(0.84, 1.0, tv) * 0.0011;
       for (let iu = 0; iu <= tgSegU; iu++) {
         const tu = iu / tgSegU;
         const su = tu * 2 - 1;
-        const surf = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, y, su * halfW);
-        // Slightly raised canvas tongue layer (1.3mm center tapering to 0.35mm at eyestay edges)
-        const lift = 0.00035 + (1 - su * su) * 0.00095 - tipRoll;
-        const p = surf.point.addScaledVector(surf.normal, lift);
+        const surf = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, Math.min(y, 0.0965), su * halfW, side);
+        const yExtra = Math.max(0, y - 0.0965);
+        // Subtle padded tongue crown (1.05mm center tapering cleanly at sides)
+        const lift = 0.00035 + (1 - su * su) * 0.00075 + topOutwardCurl;
+        const p = surf.point.clone().addScaledVector(surf.normal, lift);
+        p.y += yExtra;
         tgPos.push(p.x, p.y, p.z);
         tgUv.push(tu, tv);
       }
@@ -288,24 +591,188 @@ export function buildMergedShoesGeometry(
     tongueGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tgUv, 2));
     tongueGeo.setIndex(tgIdx);
     tongueGeo.computeVertexNormals();
-    // Map tongue onto clean center canvas weave zone without side quarter-stitch arcs
-    remapUVsToRect(tongueGeo, 0.36, 0.64, 0.2, 0.78);
+    remapUVsToRect(tongueGeo, 0.175, 0.425, 0.745, 0.97);
     attachSkinWeights(tongueGeo, footWeightFn);
     upperParts.push(tongueGeo);
 
-    // 5 pairs of metal eyelets riveted directly onto the upper canvas surface
-    const eyeletTs = [0.1, 0.285, 0.47, 0.655, 0.84];
+    // 8. 3D Layered Stitched Left & Right Eyestay Facing Strips (where eyelets rivet in)
+    const eyestayMinY = 0.0415;
+    const eyestayMaxY = 0.0955;
+    [-1, 1].forEach((es) => {
+      const esSegU = 4;
+      const esSegV = 12;
+      const esStride = esSegU + 1;
+      const esPos: number[] = [];
+      const esUv: number[] = [];
+      const esIdx: number[] = [];
+      for (let iv = 0; iv <= esSegV; iv++) {
+        const tv = iv / esSegV;
+        const y = eyestayMinY + tv * (eyestayMaxY - eyestayMinY);
+        const innerX = es * (0.0082 + tv * 0.0044);
+        const stripW = 0.0112;
+        for (let iu = 0; iu <= esSegU; iu++) {
+          const tu = iu / esSegU;
+          const relX = innerX + es * (tu * stripW);
+          const surf = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, y, relX, side);
+          // Beveled crisp doubled-canvas thickness (1.05mm body tapering to 0.2mm at edges)
+          const edgeBevel = Math.sin(tu * Math.PI);
+          const endBevel = Math.sin(Math.min(Math.max(tv, 0.04), 0.96) * Math.PI);
+          const lift = 0.00025 + 0.00095 * Math.pow(edgeBevel, 0.45) * Math.min(1, endBevel * 1.4);
+          const p = surf.point.clone().addScaledVector(surf.normal, lift);
+          esPos.push(p.x, p.y, p.z);
+          esUv.push(tu, tv);
+        }
+      }
+      for (let iv = 0; iv < esSegV; iv++) {
+        for (let iu = 0; iu < esSegU; iu++) {
+          const a = iv * esStride + iu;
+          const b = a + 1;
+          const c = (iv + 1) * esStride + iu;
+          const d = c + 1;
+          if (es > 0) esIdx.push(a, b, d, a, d, c);
+          else esIdx.push(a, d, b, a, c, d);
+        }
+      }
+      const esGeo = new THREE.BufferGeometry();
+      esGeo.setAttribute('position', new THREE.Float32BufferAttribute(esPos, 3));
+      esGeo.setAttribute('uv', new THREE.Float32BufferAttribute(esUv, 2));
+      esGeo.setIndex(esIdx);
+      esGeo.computeVertexNormals();
+      remapUVsToRect(esGeo, 0.468, 0.695, 0.745, 0.97);
+      attachSkinWeights(esGeo, footWeightFn);
+      upperParts.push(esGeo);
+    });
+
+    // 9. 3D Canvas Rear Heel Counter Backstay Spine Tape
+    const hsSegU = 6;
+    const hsSegV = 10;
+    const hsStride = hsSegU + 1;
+    const hsPos: number[] = [];
+    const hsUv: number[] = [];
+    const hsIdx: number[] = [];
+    for (let iv = 0; iv <= hsSegV; iv++) {
+      const tv = iv / hsSegV;
+      const y = 0.025 + tv * (0.0955 - 0.025);
+      const halfArc = 0.24 - tv * 0.04;
+      for (let iu = 0; iu <= hsSegU; iu++) {
+        const tu = iu / hsSegU;
+        const theta = (tu * 2 - 1) * halfArc;
+        const surf = sampleShoeUpperSurfaceAtAngle(upperOuterSpecs, fx, y, theta, side);
+        const edgeBevel = Math.pow(Math.sin(tu * Math.PI), 0.45);
+        const lift = 0.00025 + 0.0007 * edgeBevel;
+        const p = surf.point.clone().addScaledVector(surf.normal, lift);
+        hsPos.push(p.x, p.y, p.z);
+        hsUv.push(tu, tv);
+      }
+    }
+    for (let iv = 0; iv < hsSegV; iv++) {
+      for (let iu = 0; iu < hsSegU; iu++) {
+        const a = iv * hsStride + iu;
+        const b = a + 1;
+        const c = (iv + 1) * hsStride + iu;
+        const d = c + 1;
+        // Outward (-Z) winding at rear heel backstay
+        hsIdx.push(a, b, d, a, d, c);
+      }
+    }
+    const heelStripGeo = new THREE.BufferGeometry();
+    heelStripGeo.setAttribute('position', new THREE.Float32BufferAttribute(hsPos, 3));
+    heelStripGeo.setAttribute('uv', new THREE.Float32BufferAttribute(hsUv, 2));
+    heelStripGeo.setIndex(hsIdx);
+    heelStripGeo.computeVertexNormals();
+    remapUVsToRect(heelStripGeo, 0.74, 0.965, 0.745, 0.97);
+    attachSkinWeights(heelStripGeo, footWeightFn);
+    upperParts.push(heelStripGeo);
+
+    // 10. Perfectly Circular 3D Medial All Star Ankle Patch (MEDIAL / INNER ankle ONLY!)
+    // Left foot (side=+1) medial is -X (theta = PI * 0.44); Right foot (side=-1) medial is +X (theta = PI * 1.56)
+    const medialTheta = isLeft ? Math.PI * 0.44 : Math.PI * 1.56;
+    const patchCenterY = 0.0675;
+    const patchRadius = 0.0132;
+    const pRadSegs = 20;
+    const pRingSegs = 3;
+    const patchPos: number[] = [];
+    const patchUv: number[] = [];
+    const patchIdx: number[] = [];
+
+    const patchCenterSurf = sampleShoeUpperSurfaceAtAngle(
+      upperOuterSpecs,
+      fx,
+      patchCenterY,
+      medialTheta,
+      side
+    );
+    const pCenterPt = patchCenterSurf.point.clone().addScaledVector(patchCenterSurf.normal, 0.00095);
+    patchPos.push(pCenterPt.x, pCenterPt.y, pCenterPt.z);
+    patchUv.push(0.5, 0.5);
+
+    for (let ir = 1; ir <= pRingSegs; ir++) {
+      const rf = ir / pRingSegs;
+      const lift = ir === pRingSegs ? 0.00032 : 0.0009;
+      for (let iseg = 0; iseg < pRadSegs; iseg++) {
+        const ang = (iseg / pRadSegs) * Math.PI * 2;
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        const py = patchCenterY + sa * patchRadius * rf;
+        // Convert tangent arc length to polar angle on ankle radius (~0.046m)
+        const dTheta = ((ca * patchRadius * rf) / 0.046) * (isLeft ? 1 : -1);
+        const surf = sampleShoeUpperSurfaceAtAngle(
+          upperOuterSpecs,
+          fx,
+          py,
+          medialTheta + dTheta,
+          side
+        );
+        const pt = surf.point.clone().addScaledVector(surf.normal, lift);
+        patchPos.push(pt.x, pt.y, pt.z);
+        patchUv.push(0.5 + ca * 0.48 * rf, 0.5 + sa * 0.48 * rf);
+      }
+    }
+    // Inner fan with verified outward medial winding (Left medial = -X, Right medial = +X)
+    for (let iseg = 0; iseg < pRadSegs; iseg++) {
+      const next = (iseg + 1) % pRadSegs;
+      const v1 = 1 + iseg;
+      const v2 = 1 + next;
+      if (isLeft) patchIdx.push(0, v1, v2);
+      else patchIdx.push(0, v2, v1);
+    }
+    // Outer concentric rings
+    for (let ir = 1; ir < pRingSegs; ir++) {
+      const r0Start = 1 + (ir - 1) * pRadSegs;
+      const r1Start = 1 + ir * pRadSegs;
+      for (let iseg = 0; iseg < pRadSegs; iseg++) {
+        const next = (iseg + 1) % pRadSegs;
+        const a = r0Start + iseg;
+        const b = r0Start + next;
+        const c = r1Start + iseg;
+        const d = r1Start + next;
+        if (isLeft) patchIdx.push(a, c, d, a, d, b);
+        else patchIdx.push(a, b, d, a, d, c);
+      }
+    }
+    const patchGeo = new THREE.BufferGeometry();
+    patchGeo.setAttribute('position', new THREE.Float32BufferAttribute(patchPos, 3));
+    patchGeo.setAttribute('uv', new THREE.Float32BufferAttribute(patchUv, 2));
+    patchGeo.setIndex(patchIdx);
+    patchGeo.computeVertexNormals();
+    // Map onto 1:1 square 128x128 All Star emblem region on 1024x512 shoeUpperCanvas
+    remapUVsToRect(patchGeo, 0.0156, 0.1406, 0.7344, 0.9844);
+    attachSkinWeights(patchGeo, footWeightFn);
+    upperParts.push(patchGeo);
+
+    // 11. 6 Pairs of Crisp Silver Riveted Metal Eyelets + 2 Iconic Medial Arch Ventilation Grommets
+    const eyeletTs = [0.08, 0.23, 0.38, 0.53, 0.68, 0.83];
     const eyeletAnchors: Array<{ y: number; halfW: number }> = [];
 
     eyeletTs.forEach((tv) => {
-      const y = tongueMinY + tv * (tongueMaxY - tongueMinY);
-      const halfW = 0.0145 + tv * 0.004;
+      const y = eyestayMinY + tv * (eyestayMaxY - eyestayMinY);
+      const halfW = 0.0132 + tv * 0.0044;
       eyeletAnchors.push({ y, halfW });
 
       [-1, 1].forEach((es) => {
-        const surf = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, y, es * halfW);
-        const ePos = surf.point.clone().addScaledVector(surf.normal, 0.00075);
-        const ring = new THREE.TorusGeometry(0.0023, 0.00072, 6, 12);
+        const surf = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, y, es * halfW, side);
+        const ePos = surf.point.clone().addScaledVector(surf.normal, 0.00125);
+        const ring = new THREE.TorusGeometry(0.00225, 0.00066, 8, 16);
         const eQuat = new THREE.Quaternion().setFromUnitVectors(
           new THREE.Vector3(0, 0, 1),
           surf.normal
@@ -317,59 +784,81 @@ export function buildMergedShoesGeometry(
       });
     });
 
-    // Surface-conforming shoelace generator: samples 9 points along the curved instep surface
-    function addSurfaceHuggingLace(
+    // Two iconic Chuck 70 medial arch ventilation grommets right above the midsole foxing tape
+    const ventThetas = isLeft
+      ? [Math.PI * 0.45, Math.PI * 0.54]
+      : [Math.PI * 1.55, Math.PI * 1.46];
+    ventThetas.forEach((vt) => {
+      const vSurf = sampleShoeUpperSurfaceAtAngle(upperOuterSpecs, fx, 0.036, vt, side);
+      const vPos = vSurf.point.clone().addScaledVector(vSurf.normal, 0.00065);
+      const ventRing = new THREE.TorusGeometry(0.0021, 0.00055, 6, 14);
+      const vQuat = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 0, 1),
+        vSurf.normal
+      );
+      ventRing.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(vQuat));
+      ventRing.translate(vPos.x, vPos.y, vPos.z);
+      attachSkinWeights(ventRing, footWeightFn);
+      hardwareParts.push(ventRing);
+    });
+
+    // 12. Flat Woven Cotton Shoelaces (real flat sneaker lace ribbons hugging curved tongue)
+    function addFlatSurfaceLace(
       yA: number,
       dxA: number,
       yB: number,
       dxB: number,
       isOverStrand: boolean,
-      radius = 0.00145
+      halfWidth = 0.00255,
+      halfThick = 0.00068
     ) {
       const pts: THREE.Vector3[] = [];
-      const steps = 8;
-      const midLift = isOverStrand ? 0.00335 : 0.0022;
-      const endLift = 0.0009;
+      const norms: THREE.Vector3[] = [];
+      const steps = 10;
+      // Distinct over/under fabric stacking depth so crisscrossed flat laces never Z-fight
+      const midLift = isOverStrand ? 0.00295 : 0.00185;
+      const endLift = 0.00085;
       for (let s = 0; s <= steps; s++) {
         const u = s / steps;
         const y = yA + (yB - yA) * u;
         const dx = dxA + (dxB - dxA) * u;
-        const surf = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, y, dx);
-        const arch = Math.sin(u * Math.PI);
+        const surf = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, y, dx, side);
+        const arch = Math.pow(Math.sin(u * Math.PI), 0.72);
         const lift = endLift + (midLift - endLift) * arch;
         pts.push(surf.point.clone().addScaledVector(surf.normal, lift));
+        norms.push(surf.normal.clone());
       }
-      const curve = new THREE.CatmullRomCurve3(pts);
-      const tube = new THREE.TubeGeometry(curve, 12, radius, 6, false);
-      attachSkinWeights(tube, footWeightFn);
-      laceParts.push(tube);
+      const ribbon = buildFlatLaceRibbon(pts, norms, halfWidth, halfThick, 14, 8);
+      attachSkinWeights(ribbon, footWeightFn);
+      laceParts.push(ribbon);
     }
 
-    // Bottom horizontal lace bar right above rubber toe cap
-    addSurfaceHuggingLace(
+    // Bottom straight horizontal lace bar right above the rubber toe cap
+    addFlatSurfaceLace(
       eyeletAnchors[0].y,
       -eyeletAnchors[0].halfW,
       eyeletAnchors[0].y,
       eyeletAnchors[0].halfW,
       false,
-      0.00155
+      0.0027,
+      0.00072
     );
 
-    // Crisscross cotton laces hugging the arched tongue contour
+    // 5 crisp crisscross flat lace X-crossings
     for (let e = 0; e < eyeletAnchors.length - 1; e++) {
       const a0 = eyeletAnchors[e];
       const a1 = eyeletAnchors[e + 1];
-      addSurfaceHuggingLace(a0.y, -a0.halfW, a1.y, a1.halfW, false, 0.00145);
-      addSurfaceHuggingLace(a0.y, a0.halfW, a1.y, -a1.halfW, true, 0.00145);
+      addFlatSurfaceLace(a0.y, -a0.halfW, a1.y, a1.halfW, false, 0.0025, 0.00066);
+      addFlatSurfaceLace(a0.y, a0.halfW, a1.y, -a1.halfW, true, 0.0025, 0.00066);
     }
 
-    // Top knot & tucked bow loops seated flush on upper instep collar
+    // Top sculpted bow knot, 2 natural ribbon loops, and 2 relaxed hanging lace tails with aglets
     const topAnchor = eyeletAnchors[eyeletAnchors.length - 1];
-    const knotY = topAnchor.y + 0.0015;
-    const knotSurf = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, knotY, 0);
-    const knotCenter = knotSurf.point.clone().addScaledVector(knotSurf.normal, 0.0028);
-    const knotGeo = new THREE.SphereGeometry(0.0031, 8, 6);
-    knotGeo.scale(1.35, 0.72, 0.88);
+    const knotY = topAnchor.y + 0.0014;
+    const knotSurf = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, knotY, 0, side);
+    const knotCenter = knotSurf.point.clone().addScaledVector(knotSurf.normal, 0.0024);
+    const knotGeo = new THREE.SphereGeometry(0.0031, 10, 8);
+    knotGeo.scale(1.42, 0.76, 0.68);
     const knotQuat = new THREE.Quaternion().setFromUnitVectors(
       new THREE.Vector3(0, 0, 1),
       knotSurf.normal
@@ -380,21 +869,61 @@ export function buildMergedShoesGeometry(
     laceParts.push(knotGeo);
 
     [-1, 1].forEach((bSide) => {
+      // Natural slightly asymmetrical hand-tied ribbon bow loop hugging upper instep
+      const asym = bSide === 1 ? 1.04 : 0.96;
       const loopSamples: Array<[number, number, number]> = [
-        [knotY, 0, 0.0026],
-        [knotY + 0.0035, bSide * 0.0075, 0.0034],
-        [knotY + 0.0012, bSide * 0.0135, 0.0024],
-        [knotY - 0.003, bSide * 0.0082, 0.0022],
-        [knotY - 0.0004, bSide * 0.0012, 0.0024],
+        [knotY + 0.0003, bSide * 0.0015, 0.0022],
+        [knotY + 0.0032 * asym, bSide * 0.0068 * asym, 0.0029],
+        [knotY + 0.0028 * asym, bSide * 0.0124 * asym, 0.0027],
+        [knotY + 0.0006 * asym, bSide * 0.0154 * asym, 0.0022],
+        [knotY - 0.0022, bSide * 0.0112 * asym, 0.002],
+        [knotY - 0.0014, bSide * 0.0055 * asym, 0.0021],
+        [knotY - 0.0005, bSide * 0.0016, 0.0022],
       ];
-      const loopPts = loopSamples.map(([ly, ldx, llift]) => {
-        const s = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, ly, ldx);
-        return s.point.clone().addScaledVector(s.normal, llift);
-      });
-      const loopCurve = new THREE.CatmullRomCurve3(loopPts);
-      const loopTube = new THREE.TubeGeometry(loopCurve, 12, 0.00125, 6, false);
-      attachSkinWeights(loopTube, footWeightFn);
-      laceParts.push(loopTube);
+      const loopPts: THREE.Vector3[] = [];
+      const loopNorms: THREE.Vector3[] = [];
+      for (const [ly, ldx, llift] of loopSamples) {
+        const s = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, Math.min(ly, 0.0955), ldx, side);
+        loopPts.push(s.point.clone().addScaledVector(s.normal, llift));
+        loopNorms.push(s.normal.clone());
+      }
+      const loopRibbon = buildFlatLaceRibbon(loopPts, loopNorms, 0.0021, 0.00058, 18, 8);
+      attachSkinWeights(loopRibbon, footWeightFn);
+      laceParts.push(loopRibbon);
+
+      // Relaxed hanging lace tail draping cleanly outside the top eyelets along upper eyestay
+      const tailSamples: Array<[number, number, number]> = [
+        [knotY - 0.0008, bSide * 0.0024, 0.0024],
+        [knotY - 0.0038, bSide * 0.0098, 0.0028],
+        [knotY - 0.0085, bSide * 0.0168, 0.0026],
+        [knotY - 0.0148, bSide * 0.0212, 0.0023],
+        [knotY - 0.0212, bSide * 0.0228, 0.0019],
+      ];
+      const tailPts: THREE.Vector3[] = [];
+      const tailNorms: THREE.Vector3[] = [];
+      for (const [ty, tdx, tlift] of tailSamples) {
+        const s = sampleShoeUpperFrontSurface(upperOuterSpecs, fx, ty, tdx, side);
+        tailPts.push(s.point.clone().addScaledVector(s.normal, tlift));
+        tailNorms.push(s.normal.clone());
+      }
+      const tailRibbon = buildFlatLaceRibbon(tailPts, tailNorms, 0.00195, 0.00056, 14, 8);
+      attachSkinWeights(tailRibbon, footWeightFn);
+      laceParts.push(tailRibbon);
+
+      // Crisp aglet lace tip seated at the end of the hanging tail
+      const pPrev = tailPts[tailPts.length - 2];
+      const pEnd = tailPts[tailPts.length - 1];
+      const tailDir = pEnd.clone().sub(pPrev).normalize();
+      const agletGeo = new THREE.CylinderGeometry(0.00082, 0.00072, 0.0052, 8);
+      const agletQuat = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        tailDir
+      );
+      agletGeo.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(agletQuat));
+      const agletCenter = pEnd.clone().addScaledVector(tailDir, 0.002);
+      agletGeo.translate(agletCenter.x, agletCenter.y, agletCenter.z);
+      attachSkinWeights(agletGeo, footWeightFn);
+      hardwareParts.push(agletGeo);
     });
   });
 
