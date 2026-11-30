@@ -83,11 +83,14 @@ export const PBR_SPECS: Record<string, PbrMaterialSpec> = {
     sheenColor: 0x3f4754,
   },
   denimCuff: {
-    roughness: 0.86,
-    exportRoughness: 0.86,
+    roughness: 0.88,
+    exportRoughness: 0.88,
     metalness: 0.02,
-    bumpScale: 0.003,
+    bumpScale: 0.0036,
     envMapIntensity: 0.32,
+    sheen: 0.1,
+    sheenRoughness: 0.9,
+    sheenColor: 0x9ca3af,
   },
   leatherPatch: {
     roughness: 0.56,

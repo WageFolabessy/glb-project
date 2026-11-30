@@ -12,6 +12,10 @@ import {
   getShoeUpperRingSpecs,
   sampleShoeUpperFrontSurface,
 } from '../three/builders/accessoriesBuilder';
+import {
+  buildMergedPantsGeometry,
+  getPantsCuffMetrics,
+} from '../three/builders/clothingBuilder';
 import { buildMergedHairGeometry, createTaperedHairRibbon } from '../three/builders/hairBuilder';
 import { buildRiggedGLBArrayBuffer } from '../three/glbExporter';
 import { computeFacePhotoRect, PBR_SPECS } from '../three/pbrSpecs';
@@ -262,6 +266,135 @@ describe('PBR material specs and Chuck 70 shoe UV mapping', () => {
     assert.ok(toeCapOutward / toeCapCount > 0.95, 'Toe cap normals face outward (+Y/+Z)');
     assert.ok(heelPlateCount > 10, 'Heel license plate vertices present');
     assert.ok(heelPlateOutward / heelPlateCount > 0.95, 'Heel plate normals face outward (-Z)');
+  });
+});
+
+describe('selvedge denim pants cuffs, watertightness & red-line selvedge', () => {
+  it('interlocks trouser leg and rolled cuff watertightly with zero top-cuff gap and identical ankle skinning', () => {
+    const rig = createHumanoidSkeleton(1.0, 1.0);
+    const pants = buildMergedPantsGeometry(rig, 1.0, 1.0);
+    assert.ok(pants.jeansGeo !== null);
+    assert.ok(pants.cuffGeo !== null);
+    assert.ok(pants.selvedgeRedGeo !== null);
+    assert.equal(pants.hardwareParts.length, 7, '1 shank button + 6 pocket rivets');
+
+    const pAnkleL = rig.boneDefs[BONE_IDX.LeftFoot].pos;
+    const cuffMetrics = getPantsCuffMetrics(pAnkleL.y, 1.0, 1.0);
+
+    // 1. Watertight parametric interlock: leg descends deep inside cuff & cuff inner lip tucks inside leg
+    assert.ok(
+      cuffMetrics.legBottomInsideY <= cuffMetrics.cuffBotY + 0.003,
+      'Trouser leg extends down inside rolled cuff to eliminate level side-view sock gap'
+    );
+    assert.ok(
+      cuffMetrics.cuffInnerTopRx < cuffMetrics.legRxAtCuffTop - 0.002,
+      'Cuff top inner lip tucks strictly inside trouser leg outer radius'
+    );
+    assert.ok(
+      cuffMetrics.cuffOuterMaxRx - cuffMetrics.legRxAtCuffTop <= 0.006,
+      'Cuff fabric thickness stays sleek and tailored (<= 6mm)'
+    );
+
+    // 2. Verify actual trouser geometry reaches down inside the cuff on both legs
+    const jeansPos = pants.jeansGeo.attributes.position;
+    let minLeftLegY = Infinity;
+    let minRightLegY = Infinity;
+    for (let i = 0; i < jeansPos.count; i++) {
+      const x = jeansPos.getX(i);
+      const y = jeansPos.getY(i);
+      if (x > 0.03 && y < minLeftLegY) minLeftLegY = y;
+      if (x < -0.03 && y < minRightLegY) minRightLegY = y;
+    }
+    assert.ok(minLeftLegY <= cuffMetrics.cuffBotY + 0.003, 'Left trouser leg descends inside cuff');
+    assert.ok(minRightLegY <= cuffMetrics.cuffBotY + 0.003, 'Right trouser leg descends inside cuff');
+
+    // 3. Verify identical ankle skinning weights at cuffTopY across leg, cuff, and selvedge ribbons
+    const sampleBoneWeight = (geo: THREE.BufferGeometry, targetBone: number, isLeft: boolean) => {
+      const pos = geo.attributes.position;
+      const si = geo.attributes.skinIndex;
+      const sw = geo.attributes.skinWeight;
+      let sum = 0;
+      let count = 0;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        if ((isLeft ? x > 0.04 : x < -0.04) && Math.abs(y - cuffMetrics.cuffTopY) < 0.005) {
+          let w = 0;
+          for (let k = 0; k < 4; k++) {
+            const bi = k === 0 ? si.getX(i) : k === 1 ? si.getY(i) : k === 2 ? si.getZ(i) : si.getW(i);
+            const bw = k === 0 ? sw.getX(i) : k === 1 ? sw.getY(i) : k === 2 ? sw.getZ(i) : sw.getW(i);
+            if (bi === targetBone) w += bw;
+          }
+          sum += w;
+          count++;
+        }
+      }
+      assert.ok(count > 4, 'Sampled vertices near cuffTopY');
+      return sum / count;
+    };
+
+    const leftLegW = sampleBoneWeight(pants.jeansGeo, BONE_IDX.LeftLeg, true);
+    const leftCuffW = sampleBoneWeight(pants.cuffGeo, BONE_IDX.LeftLeg, true);
+    const leftRedW = sampleBoneWeight(pants.selvedgeRedGeo, BONE_IDX.LeftLeg, true);
+    assert.ok(Math.abs(leftLegW - leftCuffW) < 1e-4, 'Left leg & cuff share identical skinning at cuffTopY');
+    assert.ok(Math.abs(leftLegW - leftRedW) < 1e-4, 'Left leg & selvedge share identical skinning at cuffTopY');
+
+    // 4. Verify twin red-line selvedge ribbons sit strictly on lateral outseams with outward normals
+    const redPos = pants.selvedgeRedGeo.attributes.position;
+    const redNorm = pants.selvedgeRedGeo.attributes.normal;
+    let leftRedCount = 0;
+    let rightRedCount = 0;
+    let wallCount = 0;
+    let wallOutwardCount = 0;
+    let allAwayFromCoreCount = 0;
+    const cuffMidY = (cuffMetrics.cuffBotY + cuffMetrics.cuffTopY) * 0.5;
+    for (let i = 0; i < redPos.count; i++) {
+      const x = redPos.getX(i);
+      const y = redPos.getY(i);
+      const nx = redNorm.getX(i);
+      const ny = redNorm.getY(i);
+      const isLeft = x > pAnkleL.x + 0.04;
+      const isRight = x < -pAnkleL.x - 0.04;
+      if (isLeft) leftRedCount++;
+      else if (isRight) rightRedCount++;
+      const sgn = isLeft ? 1 : -1;
+      if (y > cuffMetrics.cuffBotY + 0.005 && y < cuffMetrics.cuffTopY - 0.004) {
+        wallCount++;
+        if (nx * sgn > 0.5) wallOutwardCount++;
+      }
+      // Every vertex normal (wall + top crown + bottom fold) must face away from cuff core
+      const radialOut = nx * sgn;
+      const verticalOut = y >= cuffMidY ? ny : -ny;
+      if (radialOut > 0.05 || verticalOut > 0.15) allAwayFromCoreCount++;
+    }
+    assert.ok(leftRedCount > 60 && rightRedCount > 60, 'Twin red selvedge ribbons on both lateral outseams');
+    assert.equal(leftRedCount, rightRedCount, 'Exact left/right mirror vertex symmetry on selvedge ribbons');
+    assert.ok(wallCount > 80, 'Sampled vertical outer wall vertices on selvedge ribbons');
+    assert.equal(wallOutwardCount, wallCount, '100% of vertical selvedge wall normals point strictly outward laterally');
+    assert.equal(
+      allAwayFromCoreCount,
+      leftRedCount + rightRedCount,
+      '100% of selvedge ribbon vertices (including top/bottom folds) face outward with zero inverted winding'
+    );
+
+    // 5. Verify leather patch normals point outward (-Z) & finite normalized UVs across all pants meshes
+    const patchNorm = pants.patchGeo.attributes.normal;
+    let patchOut = 0;
+    for (let i = 0; i < patchNorm.count; i++) {
+      if (patchNorm.getZ(i) < -0.5) patchOut++;
+    }
+    assert.ok(patchOut / patchNorm.count > 0.95, 'Leather patch normals face outward (-Z)');
+
+    for (const geo of [pants.jeansGeo, pants.cuffGeo, pants.selvedgeRedGeo, pants.patchGeo]) {
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i);
+        const v = uv.getY(i);
+        assert.ok(Number.isFinite(u) && Number.isFinite(v));
+        assert.ok(u >= -1e-4 && u <= 1.0001, `pants UV u out of bounds: ${u}`);
+        assert.ok(v >= -1e-4 && v <= 1.0001, `pants UV v out of bounds: ${v}`);
+      }
+    }
   });
 });
 

@@ -20,6 +20,94 @@ export interface PantsGeometryResult {
   patchGeo: THREE.BufferGeometry;
   cuffGeo: THREE.BufferGeometry | null;
   selvedgeRedGeo: THREE.BufferGeometry | null;
+  hardwareParts: THREE.BufferGeometry[];
+}
+
+export interface PantsCuffRingSpec {
+  y: number;
+  rx: number;
+  rz: number;
+}
+
+export interface PantsCuffMetrics {
+  cuffBotY: number;
+  cuffTopY: number;
+  legBottomInsideY: number;
+  legRxAtCuffTop: number;
+  cuffInnerTopRx: number;
+  cuffOuterMaxRx: number;
+  cuffRings: PantsCuffRingSpec[];
+}
+
+/**
+ * Shared parametric rolled-cuff profile used by Pants_Denim, Pants_Cuff, and
+ * Pants_SelvedgeRed so the folded denim cuff interlocks tightly over the trouser
+ * leg with zero see-through gap from any level or grazing camera angle.
+ */
+export function getPantsCuffMetrics(
+  ankleY: number,
+  hRatio: number,
+  wFactor: number
+): PantsCuffMetrics {
+  const cuffBotY = ankleY + 0.019 * hRatio;
+  const cuffTopY = ankleY + 0.064 * hRatio;
+  const legBottomInsideY = cuffBotY + 0.0014 * hRatio;
+  const legRxAtCuffTop = 0.0484 * wFactor;
+  const cuffInnerTopRx = 0.0456 * wFactor;
+  const cuffOuterMaxRx = 0.0532 * wFactor;
+
+  const cuffRings: PantsCuffRingSpec[] = [
+    // 0: inner bottom liner (sits cleanly outside sock, inside bottom opening)
+    { y: cuffBotY + 0.015 * hRatio, rx: 0.0432 * wFactor, rz: 0.0452 * wFactor },
+    // 1: inner bottom fold shoulder
+    { y: cuffBotY + 0.0024 * hRatio, rx: 0.0448 * wFactor, rz: 0.0468 * wFactor },
+    // 2: bottom folded crease apex
+    { y: cuffBotY, rx: 0.049 * wFactor, rz: 0.051 * wFactor },
+    // 3: lower outer rolled corner
+    { y: cuffBotY + 0.004 * hRatio, rx: 0.0524 * wFactor, rz: 0.0544 * wFactor },
+    // 4: lower-mid outer selvedge cuff wall
+    { y: cuffBotY + 0.017 * hRatio, rx: cuffOuterMaxRx, rz: 0.0552 * wFactor },
+    // 5: upper-mid outer selvedge cuff wall
+    { y: cuffTopY - 0.011 * hRatio, rx: 0.053 * wFactor, rz: 0.055 * wFactor },
+    // 6: top outer hem lip (chain-stitch roping band)
+    { y: cuffTopY - 0.0026 * hRatio, rx: 0.0522 * wFactor, rz: 0.0542 * wFactor },
+    // 7: top rolled cuff crown
+    { y: cuffTopY, rx: 0.0502 * wFactor, rz: 0.0522 * wFactor },
+    // 8: top inner lip tucking inside outer pant leg wall (0.0470 < 0.0484)
+    { y: cuffTopY - 0.0022 * hRatio, rx: 0.047 * wFactor, rz: 0.049 * wFactor },
+    // 9: deep inner tuck buried 12mm down inside outer pant leg (watertight seal)
+    { y: cuffTopY - 0.012 * hRatio, rx: cuffInnerTopRx, rz: 0.0476 * wFactor },
+  ];
+
+  return {
+    cuffBotY,
+    cuffTopY,
+    legBottomInsideY,
+    legRxAtCuffTop,
+    cuffInnerTopRx,
+    cuffOuterMaxRx,
+    cuffRings,
+  };
+}
+
+/**
+ * Evaluates subtle organic 14oz raw selvedge cuff radial modulation:
+ * crisp slight ridge at the pressed-open lateral outseam plus gentle fabric drape.
+ */
+export function evaluateCuffRadialMod(
+  theta: number,
+  side: number,
+  wFactor: number
+): number {
+  const outseamTheta = side > 0 ? Math.PI * 1.5 : Math.PI * 0.5;
+  let dTheta = theta - outseamTheta;
+  while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+  while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+  // Subtle authentic raised allowance along the pressed-open lateral outseam
+  const outseamRidge = 0.00075 * Math.exp(-(dTheta * dTheta) / 0.022);
+  // Subtle natural 14oz denim oval drape (never looks like a rigid plastic tube)
+  const organicWave = Math.sin(theta * 2 + side * 0.45) * 0.00045;
+  return (outseamRidge + organicWave) * wFactor;
 }
 
 interface JacketProfileRing {
@@ -476,26 +564,30 @@ export function buildMergedPantsGeometry(
 ): PantsGeometryResult {
   const denimParts: THREE.BufferGeometry[] = [];
   const accentParts: Array<{ geo: THREE.BufferGeometry; type: 'cuff' | 'red' }> = [];
+  const hardwareParts: THREE.BufferGeometry[] = [];
   const bones = rig.boneDefs;
 
   const waistTopY = 0.964;
   const crotchY = 0.824;
   const pAnkleL = bones[BONE_IDX.LeftFoot].pos;
-  const cuffTopYNorm = (pAnkleL.y + 0.062 * hRatio) / hRatio;
+  const refCuff = getPantsCuffMetrics(pAnkleL.y, hRatio, wFactor);
+  const cuffTopYNorm = refCuff.cuffTopY / hRatio;
 
   function yNormToPantsV(yNorm: number): number {
     const t = clamp((yNorm - cuffTopYNorm) / Math.max(1e-5, waistTopY - cuffTopYNorm), 0, 1);
     return 0.02 + t * 0.78;
   }
 
+  // Subtle 3D waistband ridge (y: 0.941..0.964) + smooth anatomical pelvis-to-crotch transition
   const pelvLevels: PelvLevel[] = [
-    { y: 0.96, rx: 0.118, rz: 0.071, zOff: 0.0, frontFlat: 0.0, glute: 0.0, quadFill: 0.0, cleft: 0.0, split: 0.0 },
-    { y: 0.964, rx: 0.127, rz: 0.077, zOff: 0.0, frontFlat: 0.0, glute: 0.0, quadFill: 0.002, cleft: 0.0, split: 0.0 },
-    { y: 0.94, rx: 0.131, rz: 0.079, zOff: -0.0005, frontFlat: 0.001, glute: 0.002, quadFill: 0.004, cleft: 0.15, split: 0.0 },
+    { y: 0.959, rx: 0.118, rz: 0.071, zOff: 0.0, frontFlat: 0.0, glute: 0.0, quadFill: 0.0, cleft: 0.0, split: 0.0 },
+    { y: 0.964, rx: 0.1282, rz: 0.0782, zOff: 0.0, frontFlat: 0.0, glute: 0.0, quadFill: 0.002, cleft: 0.0, split: 0.0 },
+    { y: 0.943, rx: 0.1318, rz: 0.0798, zOff: -0.0004, frontFlat: 0.0008, glute: 0.0018, quadFill: 0.0038, cleft: 0.12, split: 0.0 },
+    { y: 0.937, rx: 0.1314, rz: 0.0792, zOff: -0.0006, frontFlat: 0.0012, glute: 0.0022, quadFill: 0.0045, cleft: 0.18, split: 0.0 },
     { y: 0.914, rx: 0.137, rz: 0.081, zOff: -0.0012, frontFlat: 0.002, glute: 0.004, quadFill: 0.007, cleft: 0.45, split: 0.0 },
-    { y: 0.888, rx: 0.141, rz: 0.081, zOff: -0.0018, frontFlat: 0.003, glute: 0.005, quadFill: 0.009, cleft: 0.8, split: 0.08 },
-    { y: 0.862, rx: 0.142, rz: 0.079, zOff: -0.002, frontFlat: 0.003, glute: 0.004, quadFill: 0.008, cleft: 0.7, split: 0.28 },
-    { y: 0.84, rx: 0.142, rz: 0.076, zOff: -0.0016, frontFlat: 0.002, glute: 0.002, quadFill: 0.005, cleft: 0.35, split: 0.64 },
+    { y: 0.888, rx: 0.141, rz: 0.081, zOff: -0.0018, frontFlat: 0.003, glute: 0.005, quadFill: 0.009, cleft: 0.78, split: 0.08 },
+    { y: 0.862, rx: 0.142, rz: 0.079, zOff: -0.002, frontFlat: 0.003, glute: 0.004, quadFill: 0.008, cleft: 0.66, split: 0.28 },
+    { y: 0.84, rx: 0.142, rz: 0.076, zOff: -0.0016, frontFlat: 0.002, glute: 0.002, quadFill: 0.005, cleft: 0.32, split: 0.64 },
     { y: crotchY, rx: 0.142, rz: 0.073, zOff: -0.001, frontFlat: 0.0, glute: 0.0, quadFill: 0.0, cleft: 0.0, split: 1.0 },
   ];
 
@@ -515,7 +607,7 @@ export function buildMergedPantsGeometry(
     const tx = cx - Math.sin(alpha) * splitRxT;
     const tz = splitCzT - Math.cos(alpha) * splitRzT;
     const crotchPull = 1 - smoothstep(0.0, 0.16, Math.min(f, 1 - f));
-    const crotchEase = (Math.cos(alpha) < 0 ? 0.01 : -0.01) * crotchPull * wFactor;
+    const crotchEase = (Math.cos(alpha) < 0 ? 0.0095 : -0.0095) * crotchPull * wFactor;
     return { x: tx * (1 - crotchPull), z: tz + crotchEase };
   }
 
@@ -525,7 +617,7 @@ export function buildMergedPantsGeometry(
     const rearF = cosT > 0 ? cosT * cosT : 0;
     const frontF = cosT < 0 ? cosT * cosT : 0;
     const sin2T = 2 * sinT * cosT;
-    const cleftDip = -0.0026 * Math.exp(-(sinT * sinT) / 0.05) * rearF * level.cleft;
+    const cleftDip = -0.0024 * Math.exp(-(sinT * sinT) / 0.05) * rearF * level.cleft;
     const radAdd =
       (level.glute * rearF - level.frontFlat * frontF + level.quadFill * sin2T * sin2T + cleftDip) *
       wFactor;
@@ -563,25 +655,43 @@ export function buildMergedPantsGeometry(
     return pelvLevels[outerEnd];
   }
 
-  function pelvSurfacePoint(yNorm: number, theta: number, outOffset = 0): THREE.Vector3 {
+  function pelvSurfaceFrame(yNorm: number, theta: number, outOffset = 0) {
     const lv = samplePelvLevel(yNorm);
     const c = evalPelvXZ(lv, theta);
     const base = new THREE.Vector3(c.x, yNorm * hRatio, c.z);
-    if (outOffset === 0) return base;
     const dT = 0.008;
     const dY = 0.003;
     const pT1 = evalPelvXZ(lv, theta + dT);
     const pT0 = evalPelvXZ(lv, theta - dT);
     const tTheta = new THREE.Vector3(pT1.x - pT0.x, 0, pT1.z - pT0.z);
+    if (tTheta.lengthSq() > 1e-14) tTheta.normalize();
     const yUp = clamp(yNorm + dY, crotchY, waistTopY);
     const yDn = clamp(yNorm - dY, crotchY, waistTopY);
     const pY1 = evalPelvXZ(samplePelvLevel(yUp), theta);
     const pY0 = evalPelvXZ(samplePelvLevel(yDn), theta);
     const tY = new THREE.Vector3(pY1.x - pY0.x, (yUp - yDn) * hRatio, pY1.z - pY0.z);
-    const n = new THREE.Vector3().crossVectors(tTheta, tY).normalize();
-    return base.addScaledVector(n, outOffset);
+    if (tY.lengthSq() > 1e-14) tY.normalize();
+    const n = new THREE.Vector3().crossVectors(tTheta, tY);
+    if (n.lengthSq() < 1e-10) {
+      n.set(-Math.sin(theta), 0, -Math.cos(theta));
+    }
+    n.normalize();
+    return {
+      pos: base.addScaledVector(n, outOffset),
+      normal: n,
+      rotY: Math.atan2(n.x, n.z),
+    };
   }
 
+  function pelvSurfacePoint(yNorm: number, theta: number, outOffset = 0): THREE.Vector3 {
+    return pelvSurfaceFrame(yNorm, theta, outOffset).pos;
+  }
+
+  /**
+   * Unified skinning weights shared identically by Pants_Denim, Pants_Cuff, and
+   * Pants_SelvedgeRed so the lower trouser leg, rolled cuff, and selvedge ticker
+   * deform as one continuous garment with zero separation during poses/animations.
+   */
   function computeJeansWeights(x: number, y: number, sideHint = 0): SkinWeightPair[] {
     if (y >= 0.92 * hRatio) {
       const tSpine = smoothstep(0.92 * hRatio, 1.035 * hRatio, y);
@@ -606,8 +716,9 @@ export function buildMergedPantsGeometry(
       1
     );
 
-    const tKnee = smoothstep(pKnee.y + 0.065, pKnee.y - 0.065, y);
-    const tAnkle = smoothstep(pAnkle.y + 0.06, pAnkle.y - 0.02, y);
+    const tKnee = smoothstep(pKnee.y + 0.065 * hRatio, pKnee.y - 0.065 * hRatio, y);
+    // Smooth ankle weight transition strictly near the ankle joint so cuff & leg stay locked together
+    const tAnkle = smoothstep(pAnkle.y + 0.022 * hRatio, pAnkle.y - 0.024 * hRatio, y);
     const rem = 1 - wHips;
     return [
       [BONE_IDX.Hips, wHips],
@@ -657,9 +768,123 @@ export function buildMergedPantsGeometry(
 
   const bifRowStart = pelvRowStarts[pelvLevels.length - 1];
   const bifV = yNormToPantsV(crotchY);
-  const ptB1 = new THREE.Vector3(0, (crotchY - 0.004) * hRatio, 0.024 * wFactor);
-  const ptB2 = new THREE.Vector3(0, (crotchY - 0.006) * hRatio, -0.001 * wFactor);
-  const ptB3 = new THREE.Vector3(0, (crotchY - 0.004) * hRatio, -0.025 * wFactor);
+  const ptB1 = new THREE.Vector3(0, (crotchY - 0.004) * hRatio, 0.023 * wFactor);
+  const ptB2 = new THREE.Vector3(0, (crotchY - 0.0055) * hRatio, -0.001 * wFactor);
+  const ptB3 = new THREE.Vector3(0, (crotchY - 0.004) * hRatio, -0.024 * wFactor);
+
+  /**
+   * Samples exact 3D point and outward surface normal along the continuous rolled
+   * selvedge cuff profile so 3D twin crimson selvedge ticker ribbons hug the white
+   * selvedge tape cleanly around the bottom fold, vertical wall, and top hem crown.
+   */
+  function sampleCuffProfile(
+    rings: ReadonlyArray<PantsCuffRingSpec>,
+    centerX: number,
+    centerZ: number,
+    side: number,
+    ringFloat: number,
+    theta: number
+  ): { point: THREE.Vector3; normal: THREE.Vector3 } {
+    const evalPt = (rf: number, th: number): THREE.Vector3 => {
+      const maxIdx = rings.length - 1;
+      const cRf = clamp(rf, 0, maxIdx);
+      const i0 = Math.min(Math.floor(cRf), maxIdx - 1);
+      const frac = cRf - i0;
+      const a = rings[i0];
+      const b = rings[i0 + 1];
+      const y = a.y + (b.y - a.y) * frac;
+      const rx = a.rx + (b.rx - a.rx) * frac;
+      const rz = a.rz + (b.rz - a.rz) * frac;
+      const rMod = evaluateCuffRadialMod(th, side, wFactor);
+      const sinT = Math.sin(th);
+      const cosT = Math.cos(th);
+      return new THREE.Vector3(
+        centerX - sinT * (rx + rMod),
+        y,
+        centerZ - cosT * (rz + rMod)
+      );
+    };
+
+    const point = evalPt(ringFloat, theta);
+    const epsT = 0.015;
+    const epsR = 0.06;
+    const tTheta = evalPt(ringFloat, theta + epsT).sub(evalPt(ringFloat, theta - epsT));
+    const tRing = evalPt(ringFloat + epsR, theta).sub(evalPt(ringFloat - epsR, theta));
+    if (tTheta.lengthSq() > 1e-14) tTheta.normalize();
+    if (tRing.lengthSq() > 1e-14) tRing.normalize();
+    // On outer wall (rings 2..7), increasing theta & increasing ringFloat gives outward normal via tTheta x tRing
+    const normal = new THREE.Vector3().crossVectors(tTheta, tRing);
+    if (normal.lengthSq() < 1e-10) {
+      normal.set(-Math.sin(theta), 0, -Math.cos(theta));
+    }
+    normal.normalize();
+    return { point, normal };
+  }
+
+  /**
+   * Builds one beveled, contour-hugging 3D crimson selvedge ticker thread ribbon
+   * wrapping cleanly over the pressed-open white selvedge outseam allowance.
+   */
+  function buildCurvedSelvedgeRibbon(
+    rings: ReadonlyArray<PantsCuffRingSpec>,
+    centerX: number,
+    centerZ: number,
+    side: number,
+    dThetaOffset: number,
+    halfThetaWidth: number,
+    heightBoost: number
+  ): THREE.BufferGeometry {
+    const outseamTheta = side > 0 ? Math.PI * 1.5 : Math.PI * 0.5;
+    const thetaCenter = outseamTheta + dThetaOffset;
+    const rStart = 1.92; // cleanly wraps under bottom crease fold
+    const rEnd = 7.18;   // cleanly tucks over top rolled hem crown
+    const segV = 20;
+    // 4-point softly beveled textile thread profile across ribbon width
+    const profileU: ReadonlyArray<{ su: number; lift: number; uCoord: number }> = [
+      { su: -1.0, lift: 0.00002, uCoord: 0.0 },
+      { su: -0.45, lift: heightBoost, uCoord: 0.28 },
+      { su: 0.45, lift: heightBoost, uCoord: 0.72 },
+      { su: 1.0, lift: 0.00002, uCoord: 1.0 },
+    ];
+    const stride = profileU.length;
+    const pos: number[] = [];
+    const uvs: number[] = [];
+    const idx: number[] = [];
+
+    for (let iv = 0; iv <= segV; iv++) {
+      const tv = iv / segV;
+      const rf = rStart + (rEnd - rStart) * tv;
+      // Gently taper ribbon height at very bottom & top tucks so ends melt cleanly into folds
+      const endFade = smoothstep(0.0, 0.12, tv) * smoothstep(1.0, 0.88, tv);
+      const liftScale = 0.35 + 0.65 * endFade;
+      for (let iu = 0; iu < stride; iu++) {
+        const pu = profileU[iu];
+        const th = thetaCenter + pu.su * halfThetaWidth;
+        const sample = sampleCuffProfile(rings, centerX, centerZ, side, rf, th);
+        const finalLift = pu.lift * liftScale;
+        const p = sample.point.addScaledVector(sample.normal, finalLift);
+        pos.push(p.x, p.y, p.z);
+        uvs.push(pu.uCoord, tv);
+      }
+    }
+
+    for (let iv = 0; iv < segV; iv++) {
+      for (let iu = 0; iu < stride - 1; iu++) {
+        const a = iv * stride + iu;
+        const b = a + 1;
+        const c = (iv + 1) * stride + iu;
+        const d = c + 1;
+        idx.push(a, b, d, a, d, c);
+      }
+    }
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }
 
   [-1, 1].forEach((side) => {
     const isLeft = side === 1;
@@ -670,19 +895,32 @@ export function buildMergedPantsGeometry(
     const pHip = bones[upIdx].pos;
     const pKnee = bones[legIdx].pos;
     const pAnkle = bones[footIdx].pos;
-    const cuffTopY = pAnkle.y + 0.062 * hRatio;
-    const cuffBotY = pAnkle.y + 0.018 * hRatio;
+    const cuff = getPantsCuffMetrics(pAnkle.y, hRatio, wFactor);
+    const { cuffTopY, cuffBotY, legBottomInsideY, cuffRings: cuffSpecs } = cuff;
 
+    // Tailored slim-straight Japanese selvedge leg silhouette that descends DEEP inside
+    // the rolled cuff and turns smoothly back upward as an inner lining sleeve so ZERO
+    // see-through gap can ever expose the sock at any level, top-down, or low-angle view.
     const legDefs = [
-      { y: 0.798 * hRatio, x: side * 0.075 * wFactor, z: 0.0, rx: 0.068, rz: 0.07, crease: 0.0007 },
-      { y: 0.756 * hRatio, x: side * 0.079 * wFactor, z: 0.001, rx: 0.067, rz: 0.069, crease: 0.0014 },
-      { y: pHip.y * 0.55 + pKnee.y * 0.45, x: pHip.x * 0.55 + pKnee.x * 0.45, z: 0.003, rx: 0.062, rz: 0.064, crease: 0.002 },
-      { y: pKnee.y + 0.055 * hRatio, x: pKnee.x, z: 0.006, rx: 0.056, rz: 0.058, crease: 0.0026 },
-      { y: pKnee.y, x: pKnee.x, z: 0.008, rx: 0.054, rz: 0.057, crease: 0.0032 },
-      { y: pKnee.y - 0.055 * hRatio, x: pKnee.x, z: 0.004, rx: 0.053, rz: 0.055, crease: 0.0026 },
-      { y: pKnee.y * 0.5 + pAnkle.y * 0.5, x: pAnkle.x, z: -0.001, rx: 0.051, rz: 0.054, crease: 0.002 },
-      { y: cuffTopY + 0.035 * hRatio, x: pAnkle.x, z: -0.004, rx: 0.048, rz: 0.05, crease: 0.0018 },
-      { y: cuffTopY, x: pAnkle.x, z: -0.005, rx: 0.047, rz: 0.049, crease: 0.0 },
+      { y: 0.798 * hRatio, x: side * 0.075 * wFactor, z: 0.0, rx: 0.068, rz: 0.07, crease: 0.0007, vOv: null as number | null },
+      { y: 0.756 * hRatio, x: side * 0.079 * wFactor, z: 0.001, rx: 0.0665, rz: 0.0685, crease: 0.0014, vOv: null },
+      { y: pHip.y * 0.55 + pKnee.y * 0.45, x: pHip.x * 0.55 + pKnee.x * 0.45, z: 0.003, rx: 0.0615, rz: 0.0635, crease: 0.002, vOv: null },
+      { y: pKnee.y + 0.055 * hRatio, x: pKnee.x, z: 0.006, rx: 0.0558, rz: 0.0578, crease: 0.0025, vOv: null },
+      { y: pKnee.y, x: pKnee.x, z: 0.0075, rx: 0.0542, rz: 0.0568, crease: 0.003, vOv: null },
+      { y: pKnee.y - 0.055 * hRatio, x: pKnee.x, z: 0.004, rx: 0.053, rz: 0.055, crease: 0.0024, vOv: null },
+      { y: pKnee.y * 0.5 + pAnkle.y * 0.5, x: pAnkle.x, z: -0.001, rx: 0.0512, rz: 0.0538, crease: 0.0019, vOv: null },
+      { y: cuffTopY + 0.052 * hRatio, x: pAnkle.x, z: -0.004, rx: 0.0498, rz: 0.0518, crease: 0.0016, vOv: null },
+      // Subtle realistic 14oz denim stacking/break ripple right above the rolled cuff
+      { y: cuffTopY + 0.015 * hRatio, x: pAnkle.x, z: -0.0048, rx: 0.0494, rz: 0.0516, crease: 0.0013, vOv: null },
+      // Right at the top lip of the cuff (outer radius 0.0484 > cuff inner tuck 0.0470)
+      { y: cuffTopY + 0.001 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0484, rz: 0.0504, crease: 0.0004, vOv: 0.024 },
+      // Continues straight down INSIDE the rolled cuff (watertight overlap — zero slit!)
+      { y: cuffTopY - 0.011 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0476, rz: 0.0496, crease: 0.0, vOv: 0.015 },
+      { y: cuffBotY + 0.006 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0468, rz: 0.0488, crease: 0.0, vOv: 0.01 },
+      { y: legBottomInsideY, x: pAnkle.x, z: -0.005, rx: 0.0444, rz: 0.0464, crease: 0.0, vOv: 0.008 },
+      // Turns smoothly upward inside the leg opening as dark interior denim lining (outside sock rx=0.0375)
+      { y: cuffBotY + 0.004 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0432, rz: 0.0452, crease: 0.0, vOv: 0.008 },
+      { y: cuffTopY + 0.024 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.04, rz: 0.0422, crease: 0.0, vOv: 0.008 },
     ];
 
     const legRingSlots: number[][] = [];
@@ -754,13 +992,13 @@ export function buildMergedPantsGeometry(
     }
 
     legDefs.forEach((ld, jIdx) => {
-      const vCoord = yNormToPantsV(ld.y / hRatio);
+      const vCoord = ld.vOv !== null ? ld.vOv : yNormToPantsV(ld.y / hRatio);
       const rx = ld.rx * wFactor;
       const rz = ld.rz * wFactor;
       const row: number[] = [];
       for (let i = 0; i < slotDefs.length; i++) {
         const sd = slotDefs[i];
-        const cAdd = Math.sin(sd.a * 3 + (jIdx + 1) * 1.7) * ld.crease;
+        const cAdd = ld.crease > 0 ? Math.sin(sd.a * 3 + (jIdx + 1) * 1.7) * ld.crease : 0;
         const px = ld.x - Math.sin(sd.a) * (rx + cAdd);
         const pz = ld.z - Math.cos(sd.a) * (rz + cAdd);
         row.push(pushVert(px, ld.y, pz, sd.u, vCoord, side));
@@ -789,35 +1027,43 @@ export function buildMergedPantsGeometry(
       }
     }
 
-    const lastLd = legDefs[legDefs.length - 1];
-    const lastRow = legRingSlots[legRingSlots.length - 1];
-    const capCenter = pushVert(lastLd.x, lastLd.y, lastLd.z, isLeft ? 0.75 : 0.25, 0.02, side);
-    for (let p = 0; p < quadPairs.length; p++) {
-      const [i0, i1] = quadPairs[p];
-      tIndices.push(capCenter, lastRow[i1], lastRow[i0]);
-    }
-
-    const cuffRings = [
-      { center: new THREE.Vector3(pAnkle.x, cuffBotY + 0.003, -0.005), rx: 0.043 * wFactor, rz: 0.045 * wFactor },
-      { center: new THREE.Vector3(pAnkle.x, cuffBotY, -0.005), rx: 0.0535 * wFactor, rz: 0.0555 * wFactor },
-      { center: new THREE.Vector3(pAnkle.x, (cuffBotY + cuffTopY) / 2, -0.005), rx: 0.055 * wFactor, rz: 0.057 * wFactor },
-      { center: new THREE.Vector3(pAnkle.x, cuffTopY, -0.005), rx: 0.0532 * wFactor, rz: 0.0552 * wFactor },
-      { center: new THREE.Vector3(pAnkle.x, cuffTopY - 0.001, -0.005), rx: 0.0435 * wFactor, rz: 0.0455 * wFactor },
-    ];
-    const cuffGeo = createOrganicLoft(cuffRings, 24);
-    attachSkinWeights(cuffGeo, () => [
-      [legIdx, 0.85],
-      [footIdx, 0.15],
-    ]);
+    // Sculpted 10-ring x 36-segment rolled Japanese selvedge cuff
+    // Start arc at the medial inseam so u = 0.50 is ALWAYS the exact lateral outseam
+    // on BOTH left (theta = 1.5*PI) and right (theta = 0.5*PI) cuffs!
+    const cuffArcStart = isLeft ? Math.PI * 0.5 : Math.PI * 1.5;
+    const cuffLoftRings = cuffSpecs.map((cr) => ({
+      center: new THREE.Vector3(pAnkle.x, cr.y, -0.005),
+      rx: cr.rx,
+      rz: cr.rz,
+      shapeFn: (theta: number) => ({
+        rxMul: 1,
+        rzMul: 1,
+        radialAdd: evaluateCuffRadialMod(theta, side, wFactor),
+      }),
+    }));
+    const cuffGeo = createOrganicLoft(cuffLoftRings, 36, {
+      arcStart: cuffArcStart,
+      arcLength: Math.PI * 2,
+    });
+    attachSkinWeights(cuffGeo, (x, y) => computeJeansWeights(x, y, side));
     accentParts.push({ geo: cuffGeo, type: 'cuff' });
 
-    const selLine = new THREE.BoxGeometry(0.0026, (cuffTopY - cuffBotY) * 0.88, 0.0042);
-    selLine.translate(pAnkle.x + side * (0.0548 * wFactor), (cuffBotY + cuffTopY) / 2, -0.005);
-    attachSkinWeights(selLine, () => [
-      [legIdx, 0.85],
-      [footIdx, 0.15],
-    ]);
-    accentParts.push({ geo: selLine, type: 'red' });
+    // Authentic pressed-open Japanese Red-Line Selvedge ("Akamimi"):
+    // Twin curved 3D crimson selvedge ticker ribbons flanking the central pressed-open
+    // white selvedge outseam groove, wrapping cleanly from bottom crease to top hem crown.
+    [-0.056, 0.056].forEach((dThetaOff) => {
+      const redRibbon = buildCurvedSelvedgeRibbon(
+        cuffSpecs,
+        pAnkle.x,
+        -0.005,
+        side,
+        dThetaOff,
+        0.0155,
+        0.00052
+      );
+      attachSkinWeights(redRibbon, (x, y) => computeJeansWeights(x, y, side));
+      accentParts.push({ geo: redRibbon, type: 'red' });
+    });
   });
 
   const trousersGeo = new THREE.BufferGeometry();
@@ -863,6 +1109,89 @@ export function buildMergedPantsGeometry(
     computeJeansWeights(x, y, tSideHints[vertIdx] || 0)
   );
   denimParts.push(trousersGeo);
+
+  // 5 Sculpted 3D Curved Denim Belt Loops around the waistband
+  function buildCurvedBeltLoop(thetaCenter: number): THREE.BufferGeometry {
+    const segU = 4;
+    const segV = 6;
+    const stride = segU + 1;
+    const pos: number[] = [];
+    const uvs: number[] = [];
+    const idx: number[] = [];
+    const halfTheta = 0.044;
+    const yMin = 0.9355;
+    const yMax = 0.9632;
+
+    for (let iv = 0; iv <= segV; iv++) {
+      const tv = iv / segV;
+      const yNorm = yMin + (yMax - yMin) * tv;
+      // Arched strap: tucked flush at top/bottom bar-tacks, raised 3.2mm across center
+      const archV = Math.sin(tv * Math.PI);
+      const liftCenter = 0.0003 + 0.0032 * Math.pow(archV, 0.72);
+      for (let iu = 0; iu <= segU; iu++) {
+        const tu = iu / segU;
+        const su = tu * 2 - 1;
+        const edgeBevel = 1 - Math.pow(Math.abs(su), 2.4) * 0.55;
+        const theta = thetaCenter + su * halfTheta;
+        const pt = pelvSurfacePoint(yNorm, theta, liftCenter * edgeBevel);
+        pos.push(pt.x, pt.y, pt.z);
+        // Map into clean denim waistband zone of pantsTexture
+        const uTex = (((theta / (Math.PI * 2)) % 1) + 1) % 1;
+        uvs.push(uTex, yNormToPantsV(yNorm));
+      }
+    }
+    for (let iv = 0; iv < segV; iv++) {
+      for (let iu = 0; iu < segU; iu++) {
+        const a = iv * stride + iu;
+        const b = a + 1;
+        const c = (iv + 1) * stride + iu;
+        const d = c + 1;
+        idx.push(a, b, d, a, d, c);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }
+
+  [0.0, Math.PI * 0.48, Math.PI - 0.44, Math.PI + 0.44, Math.PI * 1.52].forEach((loopTheta) => {
+    const loopGeo = buildCurvedBeltLoop(loopTheta);
+    attachSkinWeights(loopGeo, (x, y) => computeJeansWeights(x, y, 0));
+    denimParts.push(loopGeo);
+  });
+
+  // Authentic Jeans Hardware: Front Waistband Metal Shank Button + 6 Front/Coin Pocket Rivets
+  const topBtnFrame = pelvSurfaceFrame(0.952, Math.PI + 0.015, 0.0022);
+  const topBtn = new THREE.CylinderGeometry(0.0068, 0.0064, 0.0032, 14);
+  topBtn.rotateX(Math.PI / 2);
+  topBtn.rotateY(topBtnFrame.rotY);
+  topBtn.translate(topBtnFrame.pos.x, topBtnFrame.pos.y, topBtnFrame.pos.z);
+  attachSkinWeights(topBtn, (x, y) => computeJeansWeights(x, y, 0));
+  hardwareParts.push(topBtn);
+
+  const rivetSpecs: ReadonlyArray<{ yNorm: number; theta: number }> = [
+    // Right front scoop pocket upper & side rivets
+    { yNorm: 0.934, theta: Math.PI * 0.785 },
+    { yNorm: 0.892, theta: Math.PI * 0.545 },
+    // Left front scoop pocket upper & side rivets
+    { yNorm: 0.934, theta: Math.PI * 1.215 },
+    { yNorm: 0.892, theta: Math.PI * 1.455 },
+    // Right coin/watch pocket corner rivets
+    { yNorm: 0.927, theta: Math.PI * 0.625 },
+    { yNorm: 0.927, theta: Math.PI * 0.72 },
+  ];
+  for (const rs of rivetSpecs) {
+    const rFrame = pelvSurfaceFrame(rs.yNorm, rs.theta, 0.0014);
+    const rivet = new THREE.CylinderGeometry(0.0028, 0.0031, 0.002, 10);
+    rivet.rotateX(Math.PI / 2);
+    rivet.rotateY(rFrame.rotY);
+    rivet.translate(rFrame.pos.x, rFrame.pos.y, rFrame.pos.z);
+    attachSkinWeights(rivet, (x, y) => computeJeansWeights(x, y, 0));
+    hardwareParts.push(rivet);
+  }
 
   function buildCurvedBackPocket(side: number): THREE.BufferGeometry {
     const segU = 8;
@@ -950,9 +1279,9 @@ export function buildMergedPantsGeometry(
     const uvs: number[] = [];
     const idx: number[] = [];
     const thetaCenter = 0.46;
-    const halfTheta = 0.185;
+    const halfTheta = 0.19;
     const yMin = 0.937;
-    const yMax = 0.961;
+    const yMax = 0.9615;
     for (let iv = 0; iv <= segV; iv++) {
       const tv = iv / segV;
       const yNorm = yMin + (yMax - yMin) * tv;
@@ -962,9 +1291,10 @@ export function buildMergedPantsGeometry(
         const theta = thetaCenter + (tu * 2 - 1) * halfTheta;
         const eU = Math.min(tu, 1 - tu);
         const bevel = smoothstep(0.0, 0.18, Math.min(eU, eV));
-        const pt = pelvSurfacePoint(yNorm, theta, 0.0003 + 0.0014 * bevel);
+        const pt = pelvSurfacePoint(yNorm, theta, 0.0003 + 0.0016 * bevel);
         pos.push(pt.x, pt.y, pt.z);
-        uvs.push(tu, tv);
+        // Flip horizontal UV so stamped text reads left-to-right when viewed from behind (-Z)
+        uvs.push(1 - tu, tv);
       }
     }
     for (let iv = 0; iv < segV; iv++) {
@@ -996,5 +1326,6 @@ export function buildMergedPantsGeometry(
     selvedgeRedGeo: mergeSkinnedGeometries(
       accentParts.filter((a) => a.type === 'red').map((a) => a.geo)
     ),
+    hardwareParts,
   };
 }

@@ -630,35 +630,31 @@ export class AvatarStudioEngine {
     pantsMat.userData = { exportRoughness: pantsSpec.exportRoughness };
     addSkinnedPart('Pants_Denim', pantsData.jeansGeo, pantsMat);
 
-    const cuffHex =
-      this.state.pantsStyle === 'black_faded'
-        ? 0x2d3036
-        : this.state.pantsStyle === 'slate_blue'
-          ? 0x5c809b
-          : 0xc4d2de;
-
     const cuffSpec = PBR_SPECS.denimCuff;
-    addSkinnedPart(
-      'Pants_Cuff',
-      pantsData.cuffGeo,
-      new THREE.MeshStandardMaterial({
-        name: 'Mat_PantsCuff',
-        color: cuffHex,
-        bumpMap: this.textures.denimBumpTexture,
-        bumpScale: cuffSpec.bumpScale,
-        roughness: cuffSpec.roughness,
-        metalness: cuffSpec.metalness,
-        envMapIntensity: cuffSpec.envMapIntensity,
-        side: THREE.DoubleSide,
-      })
-    );
+    const cuffMat = new THREE.MeshPhysicalMaterial({
+      name: 'Mat_PantsCuff',
+      color: 0xffffff,
+      map: this.textures.pantsCuffTexture,
+      bumpMap: this.textures.pantsCuffBumpTexture,
+      bumpScale: cuffSpec.bumpScale,
+      roughness: cuffSpec.roughness,
+      metalness: cuffSpec.metalness,
+      envMapIntensity: cuffSpec.envMapIntensity,
+      sheen: cuffSpec.sheen,
+      sheenRoughness: cuffSpec.sheenRoughness,
+      sheenColor: new THREE.Color(cuffSpec.sheenColor ?? 0x9ca3af),
+    });
+    cuffMat.userData = { exportRoughness: cuffSpec.exportRoughness };
+    addSkinnedPart('Pants_Cuff', pantsData.cuffGeo, cuffMat);
+
     const leatherSpec = PBR_SPECS.leatherPatch;
     addSkinnedPart(
       'Pants_LeatherPatch',
       pantsData.patchGeo,
       new THREE.MeshStandardMaterial({
         name: 'Mat_LeatherPatch',
-        color: 0x6c4128,
+        color: 0xffffff,
+        map: this.textures.leatherPatchTexture,
         bumpMap: this.textures.leatherBumpTexture,
         bumpScale: leatherSpec.bumpScale,
         roughness: leatherSpec.roughness,
@@ -671,12 +667,12 @@ export class AvatarStudioEngine {
       pantsData.selvedgeRedGeo,
       new THREE.MeshStandardMaterial({
         name: 'Mat_SelvedgeRed',
-        color: 0xb91c1c,
+        color: 0xc81e24,
         bumpMap: this.textures.cottonBumpTexture,
-        bumpScale: 0.0014,
+        bumpScale: 0.0016,
         roughness: 0.84,
         metalness: 0.0,
-        envMapIntensity: 0.35,
+        envMapIntensity: 0.34,
       })
     );
 
@@ -806,6 +802,7 @@ export class AvatarStudioEngine {
 
     const combinedHardware = [
       ...jacketData.hardwareParts,
+      ...pantsData.hardwareParts,
       ...shoesData.hardwareParts,
       ...necklaceData.chainMetalParts,
     ];
