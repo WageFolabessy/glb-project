@@ -309,6 +309,7 @@ export class AvatarStudioEngine {
       this.textures.redrawFaceTexture(this.state);
       if (prev.skinColor !== nextState.skinColor) {
         this.textures.redrawBodySkinTexture(this.state);
+        this.textures.redrawFingernailTexture(this.state);
       }
     }
 
@@ -521,8 +522,8 @@ export class AvatarStudioEngine {
     headMat.userData = { exportRoughness: faceSpec.exportRoughness };
     const headMesh = addSkinnedPart('Head_Sculpted', headGeo, headMat, true);
 
-    // 2. Body Skin (Neck -> Shoulders -> Ears -> Forearms -> Hands & Fingers)
-    const bodySkinGeo = buildMergedBodySkinGeometry(
+    // 2. Body Skin (Neck -> Shoulders -> Ears -> Arms/Wrists -> Sculpted Hands & Fingers) + 10 3D Fingernails
+    const bodySkinResult = buildMergedBodySkinGeometry(
       rig,
       headCenter,
       hRatio,
@@ -544,9 +545,22 @@ export class AvatarStudioEngine {
       sheenColor: new THREE.Color(bodySpec.sheenColor ?? 0xffd2b8),
     });
     bodySkinMat.userData = { exportRoughness: bodySpec.exportRoughness };
-    addSkinnedPart('Body_Skin', bodySkinGeo, bodySkinMat);
+    addSkinnedPart('Body_Skin', bodySkinResult.skinGeo, bodySkinMat);
 
-    // 3. Long Layered Hair (1 Merged Mesh with strand bump, roughness & soft specular sheen)
+    const nailSpec = PBR_SPECS.fingernails;
+    const nailMat = new THREE.MeshPhysicalMaterial({
+      name: 'Mat_Fingernails',
+      map: this.textures.fingernailTexture,
+      roughness: nailSpec.roughness,
+      metalness: nailSpec.metalness,
+      envMapIntensity: nailSpec.envMapIntensity,
+      clearcoat: nailSpec.clearcoat,
+      clearcoatRoughness: nailSpec.clearcoatRoughness,
+    });
+    nailMat.userData = { exportRoughness: nailSpec.exportRoughness };
+    addSkinnedPart('Body_Fingernails', bodySkinResult.nailsGeo, nailMat);
+
+    // 3. Long Layered Hair (1 Merged Mesh with multi-layer strand bump, roughness & anisotropic sheen)
     const hairGeo = buildMergedHairGeometry(headCenter, this.state.hairVolume);
     const hairSpec = PBR_SPECS.hair;
     const hairMat = new THREE.MeshPhysicalMaterial({
@@ -560,7 +574,7 @@ export class AvatarStudioEngine {
       envMapIntensity: hairSpec.envMapIntensity,
       sheen: hairSpec.sheen,
       sheenRoughness: hairSpec.sheenRoughness,
-      sheenColor: new THREE.Color(hairSpec.sheenColor ?? 0x4b5568),
+      sheenColor: new THREE.Color(hairSpec.sheenColor ?? 0x2b2420),
       side: THREE.DoubleSide,
     });
     hairMat.userData = { exportRoughness: hairSpec.exportRoughness };

@@ -41,16 +41,25 @@ export const PBR_SPECS: Record<string, PbrMaterialSpec> = {
     sheenRoughness: 0.74,
     sheenColor: 0xe8b89a,
   },
+  fingernails: {
+    roughness: 0.24,
+    exportRoughness: 0.24,
+    metalness: 0.0,
+    bumpScale: 0.0005,
+    envMapIntensity: 0.85,
+    clearcoat: 0.62,
+    clearcoatRoughness: 0.16,
+  },
   hair: {
-    // roughness = 1.0 multiplies hairRoughnessTexture (0.36..0.72 along wavy strands)
+    // roughness = 1.0 multiplies hairRoughnessTexture (0.50..0.78 across natural dry 2C-3A jet-black curls)
     roughness: 1.0,
-    exportRoughness: 0.5,
-    metalness: 0.03,
-    bumpScale: 0.0042,
-    envMapIntensity: 0.72,
-    sheen: 0.2,
-    sheenRoughness: 0.46,
-    sheenColor: 0x323846,
+    exportRoughness: 0.62,
+    metalness: 0.0,
+    bumpScale: 0.0074,
+    envMapIntensity: 0.22,
+    sheen: 0.08,
+    sheenRoughness: 0.72,
+    sheenColor: 0x141216,
   },
   innerShirt: {
     roughness: 0.88,

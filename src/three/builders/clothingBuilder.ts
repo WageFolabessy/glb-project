@@ -363,38 +363,38 @@ export function buildMergedJacketGeometry(
       w: SkinWeightPair[] | null;
     }> = [
       {
-        p: new THREE.Vector3(side * 0.116 * wFactor, 1.35 * hRatio, -0.001),
-        rx: 0.045 * wFactor,
-        rz: 0.054 * wFactor,
-        d: new THREE.Vector3(side * 0.93, -0.37, 0).normalize(),
+        p: new THREE.Vector3(side * 0.12 * wFactor, 1.345 * hRatio, -0.001),
+        rx: 0.044 * wFactor,
+        rz: 0.052 * wFactor,
+        d: new THREE.Vector3(side * 0.92, -0.39, 0).normalize(),
         crease: 0,
         w: [
-          [BONE_IDX.Spine2, 0.72],
-          [armBones.sh, 0.28],
+          [BONE_IDX.Spine2, 0.68],
+          [armBones.sh, 0.32],
         ],
       },
       {
-        p: new THREE.Vector3(side * 0.141 * wFactor, 1.347 * hRatio, -0.002),
-        rx: 0.05 * wFactor,
-        rz: 0.058 * wFactor,
-        d: new THREE.Vector3(side * 0.84, -0.54, 0).normalize(),
-        crease: 0,
-        w: [
-          [BONE_IDX.Spine2, 0.35],
-          [armBones.sh, 0.45],
-          [armBones.arm, 0.2],
-        ],
-      },
-      {
-        p: new THREE.Vector3(side * 0.164 * wFactor, 1.341 * hRatio, -0.003),
-        rx: 0.052 * wFactor,
+        p: new THREE.Vector3(side * 0.144 * wFactor, 1.342 * hRatio, -0.002),
+        rx: 0.049 * wFactor,
         rz: 0.055 * wFactor,
-        d: new THREE.Vector3(side * 0.71, -0.7, 0).normalize(),
+        d: new THREE.Vector3(side * 0.82, -0.57, 0).normalize(),
         crease: 0,
         w: [
-          [BONE_IDX.Spine2, 0.12],
-          [armBones.sh, 0.33],
-          [armBones.arm, 0.55],
+          [BONE_IDX.Spine2, 0.3],
+          [armBones.sh, 0.46],
+          [armBones.arm, 0.24],
+        ],
+      },
+      {
+        p: new THREE.Vector3(side * 0.165 * wFactor, 1.337 * hRatio, -0.003),
+        rx: 0.051 * wFactor,
+        rz: 0.053 * wFactor,
+        d: new THREE.Vector3(side * 0.7, -0.71, 0).normalize(),
+        crease: 0,
+        w: [
+          [BONE_IDX.Spine2, 0.08],
+          [armBones.sh, 0.34],
+          [armBones.arm, 0.58],
         ],
       },
       {
@@ -500,7 +500,6 @@ export function buildMergedJacketGeometry(
     });
 
     const slGeo = createOrganicLoft(slRings, radialSegs, { capBottom: true });
-    const lowerLen = pEl.distanceTo(pWr);
     const vertsPerRing = radialSegs + 1;
     const totalRingVerts = sleevePts.length * vertsPerRing;
     attachSkinWeights(slGeo, (x, y, z, vertIdx) => {
@@ -510,8 +509,9 @@ export function buildMergedJacketGeometry(
 
       const v = new THREE.Vector3(x, y, z);
       const dFromEl = v.clone().sub(pEl).dot(dirLow);
-      const tFore = smoothstep(-0.048, 0.048, dFromEl);
-      const tHand = smoothstep(lowerLen - 0.025, lowerLen + 0.01, dFromEl);
+      const dFromWr = v.clone().sub(pWr).dot(dirLow);
+      const tFore = smoothstep(-0.046, 0.046, dFromEl);
+      const tHand = smoothstep(-0.024, 0.02, dFromWr);
       return [
         [armBones.arm, 1 - tFore],
         [armBones.fore, tFore * (1 - tHand)],

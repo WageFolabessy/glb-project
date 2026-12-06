@@ -13,10 +13,29 @@ import {
   sampleShoeUpperFrontSurface,
 } from '../three/builders/accessoriesBuilder';
 import {
+  buildMergedBodySkinGeometry,
+  buildMergedInnerShirtGeometry,
+  buildOrganicHandGeometry,
+  computeArmLimbWeights,
+  createSculptedEarGeometry,
+} from '../three/builders/bodyBuilder';
+import {
   buildMergedPantsGeometry,
   getPantsCuffMetrics,
 } from '../three/builders/clothingBuilder';
-import { buildMergedHairGeometry, createTaperedHairRibbon } from '../three/builders/hairBuilder';
+import {
+  buildMergedHairGeometry,
+  createTaperedHairRibbon,
+  evaluateHairBottomCapPoint,
+  evaluateHairEnclosureBoundaryPoint,
+  evaluateInnerHairVolumePoint,
+  evaluateUnifiedHairCanopyPoint,
+  getAccentLockTrackPositions,
+} from '../three/builders/hairBuilder';
+import {
+  createSculptedHeadWithMorphs,
+  evalCraniumUpperProfile,
+} from '../three/builders/headBuilder';
 import { buildRiggedGLBArrayBuffer } from '../three/glbExporter';
 import { computeFacePhotoRect, PBR_SPECS } from '../three/pbrSpecs';
 import {
@@ -140,21 +159,247 @@ describe('hair geometry UV continuity', () => {
     assert.ok(Math.abs(maxU - 0.45) < 1e-5);
   });
 
-  it('builds merged hair geometry with integer shell tiling and finite UVs', () => {
-    const geom = buildMergedHairGeometry(new THREE.Vector3(0, 1.572, 0.01), 1.0);
+  it('builds merged hair geometry with integer shell tiling, finite UVs, clean face clearance & volume scaling', () => {
+    const hc = new THREE.Vector3(0, 1.572, 0.01);
+    const geom = buildMergedHairGeometry(hc, 1.0);
     assert.ok(geom !== null);
     const uv = geom.attributes.uv;
+    const pos = geom.attributes.position;
+    const norm = geom.attributes.normal;
+    const sw = geom.attributes.skinWeight;
+
+    assert.ok(pos.count > 4500, `expected rich multi-layer hair mesh, got ${pos.count} verts`);
     let maxU = -Infinity;
     let maxV = -Infinity;
-    for (let i = 0; i < uv.count; i++) {
+    let faceIntrusionCount = 0;
+    let earConchaIntrusionCount = 0;
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z));
+
+      const nx = norm.getX(i);
+      const ny = norm.getY(i);
+      const nz = norm.getZ(i);
+      assert.ok(Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nz));
+
       const u = uv.getX(i);
       const v = uv.getY(i);
       assert.ok(Number.isFinite(u) && Number.isFinite(v));
       if (u > maxU) maxU = u;
       if (v > maxV) maxV = v;
+
+      const wSum = sw.getX(i) + sw.getY(i) + sw.getZ(i) + sw.getW(i);
+      assert.ok(Math.abs(wSum - 1.0) < 1e-3, `skin weight sum at ${i} = ${wSum}`);
+
+      // Eyes & nose region in front of face must remain 100% clear of stray hair vertices
+      if (Math.abs(x - hc.x) < 0.045 && y > hc.y - 0.04 && y < hc.y + 0.025 && z > hc.z + 0.075) {
+        faceIntrusionCount++;
+      }
+
+      // Recessed ear concha bowl must remain 100% clear of dark scalp shell vertices
+      if (
+        Math.abs(x - hc.x) > 0.073 &&
+        Math.abs(x - hc.x) < 0.088 &&
+        y > hc.y - 0.022 &&
+        y < hc.y - 0.002 &&
+        z > hc.z - 0.017 &&
+        z < hc.z - 0.003
+      ) {
+        earConchaIntrusionCount++;
+      }
     }
     assert.equal(Math.round(maxU), 3);
     assert.equal(Math.round(maxV), 2);
+    assert.equal(faceIntrusionCount, 0, 'Hair must not intrude over eyes/nose area');
+    assert.equal(earConchaIntrusionCount, 0, 'Hair scalp shell must not poke through sculpted ear concha');
+
+    // Verify outward triangle winding so DoubleSide PBR lighting never flips hair normals to grey
+    const idxAttr = geom.getIndex();
+    assert.ok(idxAttr !== null);
+    let outwardFaces = 0;
+    let sampledFaces = 0;
+    const va = new THREE.Vector3();
+    const vb = new THREE.Vector3();
+    const vc = new THREE.Vector3();
+    const e1 = new THREE.Vector3();
+    const e2 = new THREE.Vector3();
+    const fn = new THREE.Vector3();
+    const centroid = new THREE.Vector3();
+    for (let t = 0; t < idxAttr.count; t += 18) {
+      const ia = idxAttr.getX(t);
+      const ib = idxAttr.getX(t + 1);
+      const ic = idxAttr.getX(t + 2);
+      va.fromBufferAttribute(pos, ia);
+      vb.fromBufferAttribute(pos, ib);
+      vc.fromBufferAttribute(pos, ic);
+      centroid.copy(va).add(vb).add(vc).multiplyScalar(1 / 3);
+      // Skip deeply recessed inner skull-face shell triangles
+      if (centroid.distanceTo(hc) < 0.075) continue;
+      e1.subVectors(vb, va);
+      e2.subVectors(vc, va);
+      fn.crossVectors(e1, e2);
+      if (fn.lengthSq() < 1e-12) continue;
+      sampledFaces++;
+      const refY = Math.max(hc.y - 0.075, Math.min(hc.y + 0.022, centroid.y));
+      const outward = new THREE.Vector3(centroid.x - hc.x, centroid.y - refY, centroid.z - hc.z);
+      if (fn.dot(outward) > 0) outwardFaces++;
+    }
+    assert.ok(
+      sampledFaces > 100 && outwardFaces / sampledFaces > 0.9,
+      `Expected >90% outward-wound hair faces, got ${outwardFaces}/${sampledFaces}`
+    );
+
+    // Ensure zero floating detached strands or wing outliers far outside natural head/neck silhouette
+    geom.computeBoundingBox();
+    const defBox = geom.boundingBox!;
+    const maxAbsX = Math.max(Math.abs(defBox.min.x - hc.x), Math.abs(defBox.max.x - hc.x));
+    assert.ok(
+      maxAbsX < 0.118,
+      `Default hair must stay grounded without floating wide wings (maxAbsX=${maxAbsX.toFixed(4)})`
+    );
+
+    // Verify hairVolume slider meaningfully scales outer silhouette width & height
+    const slim = buildMergedHairGeometry(hc, 0.75);
+    const full = buildMergedHairGeometry(hc, 1.35);
+    assert.ok(slim && full);
+    slim.computeBoundingBox();
+    full.computeBoundingBox();
+    const slimSize = new THREE.Vector3();
+    const fullSize = new THREE.Vector3();
+    slim.boundingBox!.getSize(slimSize);
+    full.boundingBox!.getSize(fullSize);
+    assert.ok(fullSize.x > slimSize.x + 0.012, 'Higher hairVolume widens side hair volume');
+    assert.ok(fullSize.y > slimSize.y + 0.004, 'Higher hairVolume lifts crown volume');
+  });
+
+  it('maintains a smooth unified hair canopy with strictly disjoint non-overlapping accent lock tracks', () => {
+    const hc = new THREE.Vector3(0, 1.572, 0.01);
+    const tracks = getAccentLockTrackPositions();
+    assert.ok(tracks.length >= 8, 'At least 8 sculpted outer accent tracks');
+
+    // Verify every pair of adjacent accent tracks stays cleanly separated in 3D space (zero ribbon overlap!)
+    for (const v of [0.22, 0.45, 0.72, 0.9]) {
+      for (let i = 0; i < tracks.length - 1; i++) {
+        const a = evaluateUnifiedHairCanopyPoint(hc, tracks[i], v, 1.0, 0.0024);
+        const b = evaluateUnifiedHairCanopyPoint(hc, tracks[i + 1], v, 1.0, 0.0024);
+        const gap = a.distanceTo(b);
+        assert.ok(
+          gap > 0.0185,
+          `Adjacent accent lock tracks ${i}&${i + 1} at v=${v} must exceed lock width without overlapping (gap=${gap.toFixed(4)}m)`
+        );
+      }
+    }
+
+    // Verify smooth C1 continuity along the unified canopy from hairline (v=0) to nape (v=1)
+    let maxStep = 0;
+    let prev = evaluateUnifiedHairCanopyPoint(hc, 0, 0, 1.0, 0);
+    for (let s = 1; s <= 40; s++) {
+      const curr = evaluateUnifiedHairCanopyPoint(hc, 0, s / 40, 1.0, 0);
+      assert.ok(Number.isFinite(curr.x) && Number.isFinite(curr.y) && Number.isFinite(curr.z));
+      maxStep = Math.max(maxStep, curr.distanceTo(prev));
+      prev = curr;
+    }
+    assert.ok(maxStep < 0.018, `Unified hair canopy must transition smoothly without cliffs (maxStep=${maxStep.toFixed(4)}m)`);
+  });
+
+  it('builds a thick solid volumetric hair mass anchored snugly behind the ears and neck', () => {
+    const hc = new THREE.Vector3(0, 1.572, 0.01);
+    // Entire volumetric enclosure (from upper occiput v=0.36 down to lower neck v=0.88):
+    // outer-to-inner radial thickness must be solidly >= 14mm AND inner must NEVER poke outside outer!
+    for (const v of [0.36, 0.46, 0.55, 0.72, 0.88]) {
+      for (const u of [-1, 0, 1]) {
+        const outer = evaluateUnifiedHairCanopyPoint(hc, u, v, 1.0, 0);
+        const inner = evaluateInnerHairVolumePoint(hc, u, v, 1.0);
+        const thickness = outer.distanceTo(inner);
+        assert.ok(
+          thickness >= 0.014,
+          `Hair volume at u=${u}, v=${v} must be solidly thick (>=14mm), got ${(thickness * 1000).toFixed(1)}mm`
+        );
+        // Inner core must remain strictly closer to head/neck center than outer shell (zero poke-through!)
+        const outerR = Math.hypot(outer.x - hc.x, outer.z - hc.z);
+        const innerR = Math.hypot(inner.x - hc.x, inner.z - hc.z);
+        assert.ok(
+          innerR < outerR - 0.01,
+          `Inner hair lining must stay strictly inside outer canopy at u=${u}, v=${v} (innerR=${innerR.toFixed(4)}, outerR=${outerR.toFixed(4)})`
+        );
+      }
+    }
+    // Outer lateral hair at ear height must drape OVER and IN FRONT OF the ear cleanly without ear poke-through
+    const overEarOuter = evaluateUnifiedHairCanopyPoint(hc, 1, 0.56, 1.0, 0);
+    assert.ok(
+      Math.abs(overEarOuter.x - hc.x) >= 0.09 && overEarOuter.z > hc.z + 0.006,
+      `Side/sideburn hair must cover over and in front of the ear cleanly (x=${overEarOuter.x.toFixed(4)}, z=${(overEarOuter.z - hc.z).toFixed(4)})`
+    );
+    // Inner lateral edge at pre-ear margin & behind-ear skull must anchor tightly without detached gap
+    const preEarInner = evaluateInnerHairVolumePoint(hc, 1, 0.56, 1.0);
+    assert.ok(
+      Math.abs(preEarInner.x - hc.x) < 0.074,
+      `Pre-ear inner volume must anchor snugly against cheek/sideburn (x=${preEarInner.x.toFixed(4)})`
+    );
+    const behindEarInner = evaluateInnerHairVolumePoint(hc, 0.65, 0.52, 1.0);
+    assert.ok(
+      behindEarInner.z < hc.z - 0.022,
+      `Behind-ear inner volume must anchor snugly against skull behind ear (z=${(behindEarInner.z - hc.z).toFixed(4)})`
+    );
+    const neckSideInner = evaluateInnerHairVolumePoint(hc, 1, 0.82, 1.0);
+    assert.ok(
+      Math.abs(neckSideInner.x - hc.x) < 0.062,
+      `Neck-side inner volume must hug neck closely without floating gap (x=${neckSideInner.x.toFixed(4)})`
+    );
+  });
+
+  it('seals hair tips and bottom corners watertightly (zero hollow slit) with lifted 2C-3A crown volume', () => {
+    const hc = new THREE.Vector3(0, 1.572, 0.01);
+    const sSamples = [0, 0.2, 0.4, 0.6, 0.8, 1.0];
+
+    // 1. Exact bit-for-bit corner closure between Lateral Roll (v=1) and Bottom Hem Cap (u=±1)
+    for (const side of [-1, 1] as const) {
+      for (const s of sSamples) {
+        const rollPt = evaluateHairEnclosureBoundaryPoint(hc, side, 1.0, s, 1.0);
+        const capPt = evaluateHairBottomCapPoint(hc, side, s, 1.0);
+        const gap = rollPt.distanceTo(capPt);
+        assert.ok(
+          gap < 1e-6,
+          `Hair bottom corner (side=${side}, s=${s}) must be 100% watertight with zero slit (gap=${gap.toExponential(2)}m)`
+        );
+      }
+    }
+
+    // 2. Exact hem closure along entire bottom edge: s=0 matches outer canopy, s=1 matches inner lining
+    for (const u of [-1, -0.65, -0.25, 0, 0.25, 0.65, 1]) {
+      const capOuter = evaluateHairBottomCapPoint(hc, u, 0, 1.0);
+      const canopyBottom = evaluateUnifiedHairCanopyPoint(hc, u, 1.0, 1.0, 0);
+      assert.ok(
+        capOuter.distanceTo(canopyBottom) < 1e-6,
+        `Bottom cap outer seam at u=${u} must weld seamlessly to outer canopy`
+      );
+
+      const capInner = evaluateHairBottomCapPoint(hc, u, 1.0, 1.0);
+      const liningBottom = evaluateInnerHairVolumePoint(hc, u, 1.0, 1.0);
+      assert.ok(
+        capInner.distanceTo(liningBottom) < 1e-6,
+        `Bottom cap inner seam at u=${u} must weld seamlessly to inner lining`
+      );
+    }
+
+    // 3. Verify balanced natural 2C-3A crown loft (neither flat/"lepek" nor overly tall!) & bouncy side volume
+    const geom = buildMergedHairGeometry(hc, 1.0);
+    assert.ok(geom !== null);
+    geom.computeBoundingBox();
+    const box = geom.boundingBox!;
+    const crownLiftOverSkull = box.max.y - (hc.y + 0.104);
+    assert.ok(
+      crownLiftOverSkull >= 0.011 && crownLiftOverSkull <= 0.022,
+      `Hair crown must have natural balanced loft (11..22mm over skull top, not flat and not too tall), got ${(crownLiftOverSkull * 1000).toFixed(1)}mm`
+    );
+    const maxAbsX = Math.max(Math.abs(box.min.x - hc.x), Math.abs(box.max.x - hc.x));
+    assert.ok(
+      maxAbsX >= 0.098 && maxAbsX < 0.118,
+      `Hair side volume must frame head lushly without flat hugging or floating wings (maxAbsX=${maxAbsX.toFixed(4)}m)`
+    );
   });
 });
 
@@ -539,5 +784,272 @@ describe('embedded glTF 2.0 animation clips', () => {
     }
   });
 });
+
+describe('anatomical limbs, shoulders, hands & 10 sculpted fingernails', () => {
+  it('builds seamless shoulder-to-arm-to-hand anatomy with unified wrist skinning and 10 outward-facing 3D fingernails', () => {
+    const hRatio = 1.0;
+    const wFactor = 0.9;
+    const rig = createHumanoidSkeleton(hRatio, wFactor);
+    const headCenter = new THREE.Vector3(0, 1.572 * hRatio, 0.01);
+
+    // 1. Verify unified wrist-hand skinning continuity (zero shear across wrist crease!)
+    const pShL = rig.boneDefs[BONE_IDX.LeftArm].pos;
+    const pElL = rig.boneDefs[BONE_IDX.LeftForeArm].pos;
+    const pWrL = rig.boneDefs[BONE_IDX.LeftHand].pos;
+    const dirUpL = pElL.clone().sub(pShL).normalize();
+    const dirLowL = pWrL.clone().sub(pElL).normalize();
+    const leftBones = {
+      shoulder: BONE_IDX.LeftShoulder,
+      arm: BONE_IDX.LeftArm,
+      foreArm: BONE_IDX.LeftForeArm,
+      hand: BONE_IDX.LeftHand,
+    };
+
+    const getHandWeight = (pt: THREE.Vector3) => {
+      const pairs = computeArmLimbWeights(pt.x, pt.y, pt.z, pShL, pElL, pWrL, dirUpL, dirLowL, leftBones);
+      const found = pairs.find(([idx]) => idx === BONE_IDX.LeftHand);
+      return found ? found[1] : 0;
+    };
+
+    const wForeSide = getHandWeight(pWrL.clone().addScaledVector(dirLowL, -0.002));
+    const wPalmSide = getHandWeight(pWrL.clone().addScaledVector(dirLowL, +0.002));
+    const wMidPalm = getHandWeight(pWrL.clone().addScaledVector(dirLowL, +0.04));
+    const wMidFore = getHandWeight(pWrL.clone().addScaledVector(dirLowL, -0.08));
+    assert.ok(Math.abs(wForeSide - wPalmSide) < 0.15, 'Wrist skinning transitions smoothly across pWrist without shear');
+    assert.ok(wMidPalm > 0.99, 'Palm, fingers, and fingernails are 100% locked to Hand bone');
+    assert.ok(wMidFore < 0.01, 'Mid-forearm has zero Hand bone pull');
+
+    // 2. Verify hand builder emits palm + 5 digits (6 skin parts) and 5 distinct nail plates per hand
+    const leftHand = buildOrganicHandGeometry(pShL, pElL, pWrL, dirUpL, dirLowL, 1, hRatio, wFactor, leftBones);
+    assert.equal(leftHand.skinParts.length, 6, 'Hand has 1 sculpted palm + 4 fingers + 1 opposable thumb');
+    assert.equal(leftHand.nailParts.length, 5, 'Hand has exactly 5 sculpted 3D fingernails (4 fingers + 1 thumb)');
+
+    // 3. Verify merged bare-arm & jacket-arm body skin + 10 fingernails
+    const bareBody = buildMergedBodySkinGeometry(rig, headCenter, hRatio, wFactor, 1.0, false);
+    const jacketBody = buildMergedBodySkinGeometry(rig, headCenter, hRatio, wFactor, 1.0, true);
+    assert.ok(bareBody.skinGeo && bareBody.nailsGeo, 'Bare body returns skinGeo and nailsGeo');
+    assert.ok(jacketBody.skinGeo && jacketBody.nailsGeo, 'Jacket body returns skinGeo and nailsGeo');
+    assert.ok(
+      bareBody.skinGeo.attributes.position.count > jacketBody.skinGeo.attributes.position.count,
+      'Bare body includes full sculpted upper arm & deltoid geometry'
+    );
+
+    // 4. Verify all 10 fingernails: exact L/R symmetry, 100% outward dorsal normals, locked to Hand bone, finite UVs
+    const nailPos = bareBody.nailsGeo.attributes.position;
+    const nailNorm = bareBody.nailsGeo.attributes.normal;
+    const nailUv = bareBody.nailsGeo.attributes.uv;
+    const nailSi = bareBody.nailsGeo.attributes.skinIndex;
+    const nailSw = bareBody.nailsGeo.attributes.skinWeight;
+
+    let leftNailVerts = 0;
+    let rightNailVerts = 0;
+    let stronglyOutwardVerts = 0;
+    let invertedVerts = 0;
+    let handLockedVerts = 0;
+
+    // Dorsal direction on Left hand points (+X, +Y/-Y depending on curl); thumbnails also face +Z
+    for (let i = 0; i < nailPos.count; i++) {
+      const x = nailPos.getX(i);
+      const nx = nailNorm.getX(i);
+      const ny = nailNorm.getY(i);
+      const nz = nailNorm.getZ(i);
+      const u = nailUv.getX(i);
+      const v = nailUv.getY(i);
+      assert.ok(Number.isFinite(u) && Number.isFinite(v) && u >= -1e-4 && u <= 1.0001 && v >= -1e-4 && v <= 1.0001);
+
+      const isLeft = x > 0;
+      if (isLeft) leftNailVerts++;
+      else rightNailVerts++;
+
+      const sgn = isLeft ? 1 : -1;
+      if (nx * sgn > 0.15 || ny > 0.2 || nz > 0.2) stronglyOutwardVerts++;
+      if (nx * sgn < -0.25 && nz < 0.0) invertedVerts++;
+
+      // Check Hand bone weight
+      const targetHandBone = isLeft ? BONE_IDX.LeftHand : BONE_IDX.RightHand;
+      let wH = 0;
+      for (let k = 0; k < 4; k++) {
+        const bi = k === 0 ? nailSi.getX(i) : k === 1 ? nailSi.getY(i) : k === 2 ? nailSi.getZ(i) : nailSi.getW(i);
+        const bw = k === 0 ? nailSw.getX(i) : k === 1 ? nailSw.getY(i) : k === 2 ? nailSw.getZ(i) : nailSw.getW(i);
+        if (bi === targetHandBone) wH += bw;
+      }
+      if (wH > 0.99) handLockedVerts++;
+    }
+
+    assert.equal(leftNailVerts, rightNailVerts, 'Exact left/right mirror vertex symmetry across all 10 fingernails');
+    assert.ok(leftNailVerts === 5 * 9 * 9, 'Each hand has 5 curved 9x9-vertex fingernail plates');
+    assert.ok(
+      stronglyOutwardVerts / nailPos.count > 0.96,
+      'Over 96% of fingernail vertices face strongly outward dorsally'
+    );
+    assert.equal(invertedVerts, 0, 'Zero inverted backface vertices on any fingernail');
+    assert.equal(handLockedVerts, nailPos.count, '100% of fingernail vertices are rigidly skinned to Hand bone');
+
+    // 5. Verify inner shirt shoulder & sleeve geometry builds cleanly with finite vertices
+    const shirtGeo = buildMergedInnerShirtGeometry(rig, hRatio, wFactor, false);
+    assert.ok(shirtGeo && shirtGeo.attributes.position.count > 400);
+    const sPos = shirtGeo.attributes.position;
+    for (let i = 0; i < sPos.count; i++) {
+      assert.ok(Number.isFinite(sPos.getX(i)) && Number.isFinite(sPos.getY(i)) && Number.isFinite(sPos.getZ(i)));
+    }
+  });
+});
+
+describe('sculpted human craniofacial anatomy & 5 morph targets', () => {
+  it('sculpts recessed orbits, crisp nasal projection with subnasale undercut, full lips & defined chin', () => {
+    const hc = new THREE.Vector3(0, 1.572, 0.01);
+    const head = createSculptedHeadWithMorphs(hc, 1.0);
+    const pos = head.attributes.position;
+    const sw = head.attributes.skinWeight;
+
+    // Helper: average Z of front-facing outer skin vertices within a tight anatomical landmark window
+    const outerSkinCount = Math.min(pos.count, (96 + 1) * (72 + 1));
+    const sampleAvgZ = (xMin: number, xMax: number, yMin: number, yMax: number) => {
+      let sum = 0;
+      let count = 0;
+      for (let i = 0; i < outerSkinCount; i++) {
+        const vx = pos.getX(i) - hc.x;
+        const vy = pos.getY(i) - hc.y;
+        const vz = pos.getZ(i) - hc.z;
+        if (vz > 0.04 && vx >= xMin && vx <= xMax && vy >= yMin && vy <= yMax) {
+          sum += vz;
+          count++;
+        }
+      }
+      assert.ok(count > 0, `Expected vertices in window x:[${xMin},${xMax}] y:[${yMin},${yMax}]`);
+      return sum / count;
+    };
+
+    const nasionZ = sampleAvgZ(-0.006, 0.006, 0.003, 0.009);
+    const noseTipZ = sampleAvgZ(-0.007, 0.007, -0.029, -0.022);
+    const subnasaleZ = sampleAvgZ(-0.007, 0.007, -0.036, -0.031);
+    const browRidgeZ = sampleAvgZ(0.022, 0.036, 0.013, 0.019);
+    const eyeSocketZ = sampleAvgZ(0.024, 0.036, -0.002, 0.007);
+    const lowerLipZ = sampleAvgZ(-0.01, 0.01, -0.059, -0.053);
+    const mentolabialZ = sampleAvgZ(-0.01, 0.01, -0.072, -0.067);
+    const chinZ = sampleAvgZ(-0.01, 0.01, -0.089, -0.082);
+
+    const upperLipZ = sampleAvgZ(-0.01, 0.01, -0.049, -0.043);
+    const lateralMouthZ = sampleAvgZ(0.025, 0.036, -0.054, -0.044);
+
+    assert.ok(
+      noseTipZ > nasionZ + 0.011 && noseTipZ < nasionZ + 0.019,
+      `Human nose tip must project naturally without Pinocchio/duck-beak spike (noseTipZ=${noseTipZ.toFixed(4)}, nasionZ=${nasionZ.toFixed(4)})`
+    );
+    assert.ok(
+      subnasaleZ < noseTipZ - 0.008 && subnasaleZ > noseTipZ - 0.017,
+      `Crisp but natural subnasale undercut required below nose tip (subnasaleZ=${subnasaleZ.toFixed(4)}, noseTipZ=${noseTipZ.toFixed(4)})`
+    );
+    assert.ok(
+      eyeSocketZ < browRidgeZ - 0.0015,
+      `Orbital socket must recess cleanly beneath brow ridge (eyeSocketZ=${eyeSocketZ.toFixed(4)}, browRidgeZ=${browRidgeZ.toFixed(4)})`
+    );
+    assert.ok(
+      upperLipZ - subnasaleZ < 0.0075,
+      `Upper lip must sit flush on dental arch without duck-bill pout (upperLipZ=${upperLipZ.toFixed(4)}, subnasaleZ=${subnasaleZ.toFixed(4)})`
+    );
+    assert.ok(
+      lowerLipZ - lateralMouthZ < 0.0105,
+      `Mouth & cheeks must form a broad human U-arch rather than a V-shaped duck bill (lowerLipZ=${lowerLipZ.toFixed(4)}, lateralMouthZ=${lateralMouthZ.toFixed(4)})`
+    );
+    assert.ok(
+      lowerLipZ > mentolabialZ + 0.003,
+      `Full lower lip must project past mentolabial crease (lowerLipZ=${lowerLipZ.toFixed(4)}, mentolabialZ=${mentolabialZ.toFixed(4)})`
+    );
+    assert.ok(
+      chinZ > mentolabialZ - 0.001,
+      `Defined masculine chin should step forward from mentolabial hollow (chinZ=${chinZ.toFixed(4)}, mentolabialZ=${mentolabialZ.toFixed(4)})`
+    );
+
+    const upperForeheadZ = sampleAvgZ(-0.025, 0.025, 0.045, 0.062);
+    const glabellaZ = sampleAvgZ(-0.008, 0.008, 0.014, 0.021);
+    assert.ok(
+      upperForeheadZ < glabellaZ - 0.003,
+      `Forehead must slope naturally backward above the brow ridge instead of bulging forward (upperForeheadZ=${upperForeheadZ.toFixed(4)}, glabellaZ=${glabellaZ.toFixed(4)})`
+    );
+
+    // Verify shared cranium upper profile stays finite and slopes backward from lower to upper forehead
+    const lowNz = Math.sqrt(1 - 0.2 * 0.2);
+    const highNz = Math.sqrt(1 - 0.55 * 0.55);
+    const lowFront = evalCraniumUpperProfile(0, 0.2, lowNz, 1.0);
+    const highFront = evalCraniumUpperProfile(0, 0.55, highNz, 1.0);
+    const lowFrontZ = lowNz * lowFront.rz + lowFront.dz;
+    const highFrontZ = highNz * highFront.rz + highFront.dz;
+    assert.ok(Number.isFinite(lowFrontZ) && Number.isFinite(highFrontZ));
+    assert.ok(
+      highFrontZ < lowFrontZ - 0.008,
+      `Shared cranium upper profile must slope back smoothly (high=${highFrontZ.toFixed(4)}, low=${lowFrontZ.toFixed(4)})`
+    );
+
+    // Verify all 5 morph targets exist, are finite, and have non-zero displacements
+    const morphs = head.morphAttributes.position;
+    assert.equal(morphs.length, MORPH_TARGET_NAMES.length);
+    for (let m = 0; m < morphs.length; m++) {
+      const attr = morphs[m];
+      assert.equal(attr.count, pos.count);
+      let maxDelta = 0;
+      for (let i = 0; i < attr.count; i++) {
+        const dx = attr.getX(i);
+        const dy = attr.getY(i);
+        const dz = attr.getZ(i);
+        assert.ok(Number.isFinite(dx) && Number.isFinite(dy) && Number.isFinite(dz));
+        maxDelta = Math.max(maxDelta, Math.hypot(dx, dy, dz));
+      }
+      assert.ok(maxDelta > 0.003, `Morph target ${MORPH_TARGET_NAMES[m]} must displace geometry`);
+    }
+
+    // Verify skin weights are normalized to 1.0
+    for (let i = 0; i < sw.count; i++) {
+      const sum = sw.getX(i) + sw.getY(i) + sw.getZ(i) + sw.getW(i);
+      assert.ok(Math.abs(sum - 1.0) < 1e-4, `Head skin weight sum must equal 1, got ${sum}`);
+    }
+  });
+
+  it('sculpts anatomically mirrored 3D ears with recessed concha bowl and rolled outer helix rim', () => {
+    const hc = new THREE.Vector3(0, 1.572, 0.01);
+    const leftEar = createSculptedEarGeometry(1, hc, 1.0);
+    const rightEar = createSculptedEarGeometry(-1, hc, 1.0);
+
+    const lPos = leftEar.attributes.position;
+    const rPos = rightEar.attributes.position;
+    const lNorm = leftEar.attributes.normal;
+    assert.equal(lPos.count, rPos.count, 'Left and right sculpted ears have identical topology');
+    assert.ok(lPos.count > 500, 'Sculpted ear has high-resolution multi-contour mesh');
+
+    leftEar.computeBoundingBox();
+    rightEar.computeBoundingBox();
+    const lBox = leftEar.boundingBox!;
+    const rBox = rightEar.boundingBox!;
+    const lSize = new THREE.Vector3();
+    lBox.getSize(lSize);
+    assert.ok(lSize.y > 0.045 && lSize.y < 0.072, `Natural adult ear height (~5.5-6.2cm), got ${lSize.y.toFixed(4)}m`);
+    assert.ok(Math.abs(lBox.max.x + rBox.min.x) < 1e-3, 'Left and right ears mirror symmetrically across X=0');
+
+    // Verify finite normals and sculpted lateral depth variance (outer helix extends further than recessed concha)
+    let minOutX = Infinity;
+    let maxOutX = -Infinity;
+    for (let i = 0; i < lPos.count; i++) {
+      const x = lPos.getX(i);
+      const y = lPos.getY(i);
+      const z = lPos.getZ(i);
+      assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z));
+      assert.ok(
+        Number.isFinite(lNorm.getX(i)) &&
+          Number.isFinite(lNorm.getY(i)) &&
+          Number.isFinite(lNorm.getZ(i))
+      );
+      if (Math.abs(y - (hc.y - 0.008)) < 0.012 && Math.abs(z - (hc.z - 0.013)) < 0.012) {
+        if (x < minOutX) minOutX = x;
+        if (x > maxOutX) maxOutX = x;
+      }
+    }
+    assert.ok(
+      maxOutX - minOutX > 0.006,
+      `Ear must have clear 3D relief between concha and helix rim (deltaX=${(maxOutX - minOutX).toFixed(4)}m)`
+    );
+  });
+});
+
+
 
 

@@ -3,6 +3,73 @@ import { BONE_IDX } from '../../types/avatar';
 import { clamp, smoothstep } from '../../utils/math';
 import { attachSkinWeights, remapUVsToRect } from '../geometryUtils';
 
+export const HEAD_BASE_RX = 0.076;
+export const HEAD_BASE_RY = 0.1095;
+export const HEAD_BASE_RZ = 0.095;
+
+/**
+ * Shared cranium & forehead base envelope used identically by both `headBuilder.ts`
+ * and `hairBuilder.ts` so the swept-back hairline, crown dome, and temples lock flush
+ * onto the gently sloping human frontal bone with zero forehead shelf or poke-through.
+ */
+export function evalCraniumUpperProfile(
+  nx: number,
+  ny: number,
+  nz: number,
+  headSlimFactor = 1.0
+): { rx: number; ry: number; rz: number; dx: number; dz: number } {
+  const absX = Math.abs(nx);
+  const headRx = HEAD_BASE_RX * (0.95 + 0.05 * headSlimFactor);
+  const headRy = HEAD_BASE_RY;
+  const headRz = HEAD_BASE_RZ;
+
+  let widthMod = 1.0;
+  if (ny > 0.14) {
+    // Broad natural parietal/frontal width tapering gently toward crown apex
+    widthMod = 1.016 - Math.max(0, ny - 0.56) * 0.14;
+  }
+
+  const depthMod =
+    nz < 0 ? 1.0 + smoothstep(-0.35, 0.22, ny) * 0.072 * smoothstep(0.0, -0.55, nz) : 1.0;
+
+  // 1. Continuous human anterior U-arch (squares the sharp ellipsoid nose/forehead keel
+  //    smoothly across the ENTIRE face & frontal bone so top-down view forms a broad natural
+  //    human oval instead of a bulbous forehead dome overhanging a pinched triangle!)
+  const frontUpperMask = smoothstep(0.06, 0.52, nz) * smoothstep(0.88, 0.42, ny);
+  const centralKeelFlatten = Math.exp(-(nx * nx) / 0.25) * 0.0086;
+  // Gentle frontal eminences / brow-corner lateral support so temples turn cleanly back
+  const frontalEminenceSupport =
+    Math.exp(-((absX - 0.48) ** 2 / 0.075)) *
+    smoothstep(0.04, 0.34, ny) *
+    smoothstep(0.82, 0.46, ny) *
+    0.0038;
+
+  // 2. Anatomically sloped adult male forehead: slopes gracefully BACKWARD above the
+  //    supraorbital brow ridge (y > 0.18) into the rounded cranium (zero Beluga bulge!)
+  const foreheadSlopeBack =
+    smoothstep(0.18, 0.58, ny) *
+    smoothstep(0.95, 0.56, ny) *
+    smoothstep(0.12, 0.62, nz) *
+    Math.exp(-(nx * nx) / 0.68) *
+    0.0046;
+
+  // Subtle temporal plane hollowing behind lateral brow corners
+  const templePlane =
+    Math.exp(-((absX - 0.69) ** 2 / 0.046 + (ny - 0.24) ** 2 / 0.055)) *
+    smoothstep(0.08, 0.58, nz);
+
+  const dx = -Math.sign(nx) * templePlane * 0.0022;
+  const dz = (-centralKeelFlatten + frontalEminenceSupport) * frontUpperMask - foreheadSlopeBack;
+
+  return {
+    rx: headRx * widthMod,
+    ry: headRy,
+    rz: headRz * depthMod,
+    dx,
+    dz,
+  };
+}
+
 /**
  * Kepala pahatan presisi + rongga mulut watertight, gigi, lidah & 5 real shape keys (morph targets).
  */
@@ -23,9 +90,9 @@ export function createSculptedHeadWithMorphs(
   const baseUV = baseGeo.attributes.uv;
   const origCount = basePos.count;
 
-  const headRx = 0.076 * (0.95 + 0.05 * headSlimFactor);
-  const headRy = 0.11;
-  const headRz = 0.095;
+  const headRx = HEAD_BASE_RX * (0.95 + 0.05 * headSlimFactor);
+  const headRy = HEAD_BASE_RY;
+  const headRz = HEAD_BASE_RZ;
 
   const blinkArr: number[] = [];
   const smileArr: number[] = [];
@@ -37,53 +104,73 @@ export function createSculptedHeadWithMorphs(
     const x = basePos.getX(i);
     const y = basePos.getY(i);
     const z = basePos.getZ(i);
+    const absX = Math.abs(x);
     const iy = Math.floor(i / stride);
 
-    let widthMod = 1.0;
-    if (y > 0.18) {
-      widthMod = 1.022 - Math.max(0, y - 0.58) * 0.15;
-    } else if (y < 0.08) {
+    const upper = evalCraniumUpperProfile(x, y, z, headSlimFactor);
+
+    let widthMod = upper.rx / headRx;
+    if (y < 0.08) {
       const t = clamp((0.08 - y) / 1.08, 0, 1);
-      // Slim, gently tapered jawline narrowing toward a softly rounded chin
+      // Structured adult male jawline: crisp gonial angle below ears tapering to a balanced masculine chin
       const jawCorner =
-        Math.exp(-Math.pow((y + 0.43) / 0.19, 2)) *
-        Math.exp(-Math.pow((z + 0.04) / 0.46, 2)) *
-        0.056;
+        Math.exp(-Math.pow((y + 0.49) / 0.155, 2)) *
+        Math.exp(-Math.pow((z + 0.06) / 0.42, 2)) *
+        0.096;
+      const ramusPlane =
+        Math.exp(-Math.pow((y + 0.34) / 0.2, 2)) *
+        Math.exp(-Math.pow((z + 0.14) / 0.34, 2)) *
+        0.036;
       const chinWidth =
-        Math.exp(-Math.pow((y + 0.74) / 0.15, 2)) * smoothstep(0.18, 0.68, z) * 0.046;
+        Math.exp(-Math.pow((y + 0.77) / 0.15, 2)) * smoothstep(0.12, 0.62, z) * 0.088;
       widthMod =
-        1.0 - Math.pow(t, 1.28) * (0.35 - (headSlimFactor - 1) * 0.12) + jawCorner + chinWidth;
+        1.0 -
+        Math.pow(t, 1.44) * (0.33 - (headSlimFactor - 1) * 0.11) +
+        jawCorner +
+        ramusPlane +
+        chinWidth;
     }
 
-    const depthMod =
-      z < 0 ? 1.0 + smoothstep(-0.35, 0.2, y) * 0.07 * smoothstep(0.0, -0.55, z) : 1.0;
-
-    let vx = x * headRx * widthMod;
+    let vx = x * headRx * widthMod + upper.dx;
     let vy = y * headRy;
-    let vz = z * headRz * depthMod;
+    let vz = z * upper.rz + upper.dz;
 
-    // Smooth open forehead contour matching user's portrait
-    const foreheadFill =
-      smoothstep(0.14, 0.58, y) *
-      smoothstep(0.94, 0.54, y) *
-      smoothstep(0.15, 0.65, z) *
-      Math.exp(-(x * x) / 0.54);
-    vz += foreheadFill * 0.012;
+    // Lower-face lateral U-arch support (smoothly extends the upper frontal arch across cheeks & jaw
+    // so top-down and 3/4 views show a harmonious, solid human face without a pinched V-cone!)
+    const lowerArchMask =
+      smoothstep(0.06, 0.52, z) * smoothstep(0.14, -0.06, y) * smoothstep(-0.96, -0.74, y);
+    const lateralCheekJawSupport =
+      Math.exp(-((absX - 0.53) ** 2 / 0.085)) *
+      smoothstep(0.08, -0.52, y) *
+      smoothstep(-0.94, -0.66, y) *
+      0.0062;
+    vz += lateralCheekJawSupport * lowerArchMask;
 
+    // Orthognathic lower-face vertical plane compensation (counteracts lower sphere pullback so
+    // maxilla, lips, and chin sit cleanly forward in profile instead of receding into a baby jaw)
     const lowerSphereLoss = y < 0 ? 1.0 - Math.sqrt(Math.max(0.04, 1.0 - y * y)) : 0;
     const lowerPlaneMask =
-      smoothstep(-0.15, 0.35, z) * Math.exp(-(x * x) / 0.54) * smoothstep(-0.97, -0.77, y);
-    vz += lowerSphereLoss * headRz * 0.85 * lowerPlaneMask;
+      smoothstep(-0.12, 0.36, z) * Math.exp(-(x * x) / 1.08) * smoothstep(-0.97, -0.78, y);
+    vz += lowerSphereLoss * headRz * 0.45 * lowerPlaneMask;
 
+    // Crisp mandibular border running from chin back to the gonion (jaw angle below ear)
+    const jawLineY = -0.75 + smoothstep(0.56, -0.18, z) * 0.27;
     const mandibleRidge =
-      Math.exp(-Math.pow((y + 0.52 + Math.max(0, z) * 0.2) / 0.16, 2)) *
-      smoothstep(-0.22, 0.36, z) *
-      smoothstep(0.2, 0.56, Math.abs(x));
-    vy -= mandibleRidge * 0.0032;
-    vz += mandibleRidge * 0.0046;
+      Math.exp(-Math.pow((y - jawLineY) / 0.11, 2)) *
+      smoothstep(-0.3, 0.42, z) *
+      smoothstep(0.16, 0.58, absX);
+    vy -= mandibleRidge * 0.003;
+    vz += mandibleRidge * 0.0036;
+    vx += Math.sign(x) * mandibleRidge * 0.0022;
 
-    const submentalLift = smoothstep(-0.75, -0.98, y) * smoothstep(0.38, -0.1, z);
-    vy += submentalLift * 0.0095;
+    // Clean horizontal submental underside & sub-mandibular tuck -> crisp cervicomental jaw shadow in side view
+    const submentalLift = smoothstep(-0.68, -0.95, y) * smoothstep(0.52, -0.04, z);
+    vy += submentalLift * 0.0225;
+    const subJawTuck =
+      smoothstep(jawLineY - 0.02, jawLineY - 0.19, y) *
+      smoothstep(-0.34, 0.44, z) *
+      smoothstep(0.18, 0.65, absX);
+    vx -= Math.sign(x) * subJawTuck * 0.0034;
 
     const bx = 0;
     let by = 0;
@@ -101,94 +188,155 @@ export function createSculptedHeadWithMorphs(
     let buy = 0;
     let buz = 0;
 
-    if (z > 0.1) {
-      const frontMask = smoothstep(0.1, 0.55, z);
+    if (z > 0.08) {
+      const frontMask = smoothstep(0.08, 0.52, z);
 
-      // Almond-shaped gently recessed eye sockets
-      const eyeL = Math.exp(-((x + 0.405) ** 2 / 0.044 + (y - 0.025) ** 2 / 0.02));
-      const eyeR = Math.exp(-((x - 0.405) ** 2 / 0.044 + (y - 0.025) ** 2 / 0.02));
-      vz -= (eyeL + eyeR) * 0.0048 * frontMask;
-
-      // Subtle brow ridge sitting relatively close above eyes with gentle inner focus
-      const browOuter = Math.exp(-((Math.abs(x) - 0.39) ** 2 / 0.06 + (y - 0.142) ** 2 / 0.013));
-      const browInner = Math.exp(-((Math.abs(x) - 0.175) ** 2 / 0.028 + (y - 0.125) ** 2 / 0.012));
-      vz += (browOuter * 0.0026 + browInner * 0.0022) * frontMask;
-
-      // Natural Southeast Asian zygomatic cheekbone fullness
-      const cheekBone = Math.exp(-((Math.abs(x) - 0.51) ** 2 / 0.068 + (y + 0.055) ** 2 / 0.038));
-      vx += Math.sign(x) * cheekBone * 0.003;
-      vz += cheekBone * 0.0028 * frontMask;
-
-      // Distinctive nose: medium-broad bridge widening to a fuller rounded tip & soft flared alae
-      const nasionDip = Math.exp(-(x ** 2 / 0.024 + (y - 0.05) ** 2 / 0.012));
-      const noseBridge = Math.exp(-(x ** 2 / 0.032 + (y + 0.088) ** 2 / 0.044));
-      const noseTip = Math.exp(-(x ** 2 / 0.058 + (y + 0.222) ** 2 / 0.024));
-      const noseAlae = Math.exp(-((Math.abs(x) - 0.232) ** 2 / 0.023 + (y + 0.238) ** 2 / 0.013));
-      const alarGroove = Math.exp(-((Math.abs(x) - 0.325) ** 2 / 0.01 + (y + 0.232) ** 2 / 0.013));
-      vz +=
-        (-nasionDip * 0.003 +
-          noseBridge * 0.0062 +
-          noseTip * 0.0124 +
-          noseAlae * 0.0084 -
-          alarGroove * 0.002) *
-        frontMask;
-      vy -= noseTip * 0.0014;
-
-      const philtrumDip = Math.exp(-(x ** 2 / 0.0056 + (y + 0.345) ** 2 / 0.0058));
-      vz -= philtrumDip * 0.0016 * frontMask;
-
-      // Plush, symmetrical full lips with clear cupid's bow
-      const upperLipBow = Math.exp(
-        -((Math.abs(x) - 0.14) ** 2 / 0.052 + (y - (seamY + 0.038)) ** 2 / 0.0062)
+      // 1. Deeply framed orbital sockets + medial canthus recess + eyeball dome + sculpted eyelids
+      //    Centered at |x|=0.368 (matches eyeOffset = w * 0.060 in textures.ts)
+      const eyeOrbit = Math.exp(-((absX - 0.368) ** 2 / 0.032 + (y - 0.028) ** 2 / 0.0155));
+      const medialCanthusRecess = Math.exp(
+        -((absX - 0.215) ** 2 / 0.012 + (y - 0.024) ** 2 / 0.008)
       );
-      const upperLipCenter = Math.exp(-(x ** 2 / 0.024 + (y - (seamY + 0.032)) ** 2 / 0.005));
-      const lowerLip = Math.exp(-(x ** 2 / 0.068 + (y - (seamY - 0.042)) ** 2 / 0.0092));
-      const lipSeam = Math.exp(-(x ** 2 / 0.074 + (y - seamY) ** 2 / 0.0016));
+      const lateralOrbitalRim = Math.exp(
+        -((absX - 0.58) ** 2 / 0.018 + (y - 0.035) ** 2 / 0.024)
+      );
+      const eyeballDome = Math.exp(-((absX - 0.368) ** 2 / 0.0125 + (y - 0.026) ** 2 / 0.0042));
+      const lidArchY = 0.064 - (absX - 0.368) ** 2 * 0.55;
+      const upperLidFold = Math.exp(
+        -((absX - 0.368) ** 2 / 0.02 + (y - lidArchY) ** 2 / 0.0011)
+      );
+      const lidCrease = Math.exp(
+        -((absX - 0.368) ** 2 / 0.018 + (y - (lidArchY + 0.024)) ** 2 / 0.00055)
+      );
+      const lowerLidRim = Math.exp(-((absX - 0.368) ** 2 / 0.018 + (y + 0.014) ** 2 / 0.00095));
+      const tearTrough = Math.exp(-((absX - 0.335) ** 2 / 0.022 + (y + 0.056) ** 2 / 0.0028));
       vz +=
-        (upperLipBow * 0.0052 +
-          upperLipCenter * 0.003 +
-          lowerLip * 0.0056 -
-          lipSeam * 0.0024) *
+        (-eyeOrbit * 0.0114 -
+          medialCanthusRecess * 0.0028 +
+          lateralOrbitalRim * 0.0024 +
+          eyeballDome * 0.0044 +
+          upperLidFold * 0.0037 -
+          lidCrease * 0.0017 +
+          lowerLidRim * 0.002 -
+          tearTrough * 0.0011) *
         frontMask;
 
-      const mentolabial = Math.exp(-(x ** 2 / 0.048 + (y + 0.61) ** 2 / 0.011));
-      const chinPad = Math.exp(-(x ** 2 / 0.044 + (y + 0.755) ** 2 / 0.025));
-      vz += (-mentolabial * 0.0028 + chinPad * 0.0046) * frontMask;
+      // 2. Sculpted masculine supraorbital brow ridge & glabella overhanging the orbital sockets
+      //    (clearly forward of the sloping forehead & recessed cornea in both side and top-down views!)
+      const browOuter = Math.exp(-((absX - 0.375) ** 2 / 0.056 + (y - 0.146) ** 2 / 0.0115));
+      const browInner = Math.exp(-((absX - 0.165) ** 2 / 0.028 + (y - 0.136) ** 2 / 0.0105));
+      const glabella = Math.exp(-(x ** 2 / 0.018 + (y - 0.138) ** 2 / 0.01));
+      vz += (browOuter * 0.0058 + browInner * 0.0048 + glabella * 0.0036) * frontMask;
+
+      // 3. Sculpted zygomatic cheekbones, malar arch & masculine buccal plane
+      const cheekBone = Math.exp(-((absX - 0.525) ** 2 / 0.058 + (y + 0.075) ** 2 / 0.028));
+      const zygomaticArch = Math.exp(-((absX - 0.72) ** 2 / 0.036 + (y + 0.055) ** 2 / 0.02));
+      const malarPad = Math.exp(-((absX - 0.355) ** 2 / 0.036 + (y + 0.165) ** 2 / 0.026));
+      const buccalHollow = Math.exp(-((absX - 0.5) ** 2 / 0.042 + (y + 0.345) ** 2 / 0.03));
+      vx += Math.sign(x) * (cheekBone * 0.0038 + zygomaticArch * 0.0024 - buccalHollow * 0.0025);
+      vz += (cheekBone * 0.0048 + malarPad * 0.002 - buccalHollow * 0.0016) * frontMask;
+
+      // 4. Anatomically sculpted adult male nose: clean nasion dip, straight nasal dorsum starting
+      //    right below the brow line, sloped lateral nasal walls, soft rounded tip & crisp alar wings
+      const nasionDip = Math.exp(-(x ** 2 / 0.018 + (y - 0.058) ** 2 / 0.0072));
+      const tBridge = clamp((0.068 - y) / 0.296, 0, 1);
+      const bridgeVertRamp = smoothstep(0.088, 0.012, y) * smoothstep(-0.304, -0.236, y);
+      const bridgeHeight = 0.25 + 0.75 * Math.pow(tBridge, 0.88);
+      const dorsumSigmaSq = 0.009 + tBridge * 0.008;
+      const nasalDorsum = Math.exp(-(x * x) / dorsumSigmaSq) * bridgeVertRamp * bridgeHeight;
+      const nasalSidewall =
+        Math.exp(-(x * x) / (0.024 + tBridge * 0.018)) *
+        bridgeVertRamp *
+        (0.38 + 0.62 * bridgeHeight);
+      const noseTipBulb =
+        Math.exp(-(x ** 2 / 0.031 + (y + 0.23) ** 2 / 0.0155)) * smoothstep(-0.312, -0.252, y);
+      const noseColumella =
+        Math.exp(-(x ** 2 / 0.014 + (y + 0.268) ** 2 / 0.0048)) * smoothstep(-0.316, -0.276, y);
+      const noseAlae =
+        Math.exp(-((absX - 0.196) ** 2 / 0.01 + (y + 0.246) ** 2 / 0.0082)) *
+        smoothstep(-0.308, -0.254, y);
+      const alarGroove = Math.exp(-((absX - 0.288) ** 2 / 0.0068 + (y + 0.246) ** 2 / 0.0095));
+      const nostrilRecess = Math.exp(-((absX - 0.128) ** 2 / 0.0042 + (y + 0.278) ** 2 / 0.002));
+      const subnasaleCut = Math.exp(-(x ** 2 / 0.034 + (y + 0.312) ** 2 / 0.0038));
+
+      vz +=
+        (-nasionDip * 0.0036 +
+          nasalDorsum * 0.0068 +
+          nasalSidewall * 0.0034 +
+          noseTipBulb * 0.0054 +
+          noseColumella * 0.0024 +
+          noseAlae * 0.0058 -
+          alarGroove * 0.0021 -
+          nostrilRecess * 0.0022 -
+          subnasaleCut * 0.0016) *
+        frontMask;
+      vy -= noseTipBulb * 0.0009;
+
+      // 5. Curved maxillary / oral barrel + philtrum columns (gives natural 3D lip support in profile)
+      const oralBarrel =
+        Math.exp(-(x ** 2 / 0.28 + (y - (seamY + 0.03)) ** 2 / 0.052)) *
+        smoothstep(-0.21, -0.3, y) *
+        smoothstep(-0.74, -0.58, y);
+      const philtrumDip = Math.exp(-(x ** 2 / 0.0042 + (y + 0.362) ** 2 / 0.0046));
+      const philtrumCol = Math.exp(-((absX - 0.07) ** 2 / 0.0024 + (y + 0.362) ** 2 / 0.0044));
+      vz += (oralBarrel * 0.0042 - philtrumDip * 0.0016 + philtrumCol * 0.0012) * frontMask;
+
+      // 6. Sculpted masculine lips on Ricketts' E-line (upper lip gently overhangs lower lip in profile)
+      const upperLipBow = Math.exp(
+        -((absX - 0.135) ** 2 / 0.044 + (y - (seamY + 0.042)) ** 2 / 0.0046)
+      );
+      const upperLipCenter = Math.exp(-(x ** 2 / 0.022 + (y - (seamY + 0.032)) ** 2 / 0.0038));
+      const lowerLip = Math.exp(-(x ** 2 / 0.072 + (y - (seamY - 0.048)) ** 2 / 0.0068));
+      const lipSeam = Math.exp(-(x ** 2 / 0.088 + (y - seamY) ** 2 / 0.0011));
+      const mouthCornerDip = Math.exp(-((absX - 0.37) ** 2 / 0.0095 + (y - seamY) ** 2 / 0.0038));
+      vz +=
+        (upperLipBow * 0.0038 +
+          upperLipCenter * 0.0023 +
+          lowerLip * 0.0047 -
+          lipSeam * 0.0023 -
+          mouthCornerDip * 0.002) *
+        frontMask;
+
+      // 7. Defined mentolabial hollow + strong, subtly squared masculine chin
+      const mentolabial = Math.exp(-(x ** 2 / 0.052 + (y + 0.638) ** 2 / 0.0074));
+      const chinPadCenter = Math.exp(-(x ** 2 / 0.095 + (y + 0.772) ** 2 / 0.029));
+      const chinLateralSquare = Math.exp(-((absX - 0.19) ** 2 / 0.024 + (y + 0.772) ** 2 / 0.024));
+      vz += (-mentolabial * 0.0056 + chinPadCenter * 0.0182 + chinLateralSquare * 0.0026) * frontMask;
 
       // 1. Blink
       const upperLidMask =
-        Math.exp(-((Math.abs(x) - 0.415) ** 2 / 0.032 + (y - 0.068) ** 2 / 0.0042)) * frontMask;
-      by = -upperLidMask * 0.0092;
+        Math.exp(-((absX - 0.368) ** 2 / 0.028 + (y - 0.064) ** 2 / 0.004)) * frontMask;
+      by = -upperLidMask * 0.0098;
       bz = upperLidMask * 0.0034;
 
       // 2. Smile
       const lipCorner =
-        Math.exp(-((Math.abs(x) - 0.365) ** 2 / 0.022 + (y - seamY) ** 2 / 0.0085)) * frontMask;
+        Math.exp(-((absX - 0.382) ** 2 / 0.024 + (y - seamY) ** 2 / 0.0088)) * frontMask;
       const cheekLift =
-        Math.exp(-((Math.abs(x) - 0.46) ** 2 / 0.05 + (y + 0.14) ** 2 / 0.03)) * frontMask;
-      sx = Math.sign(x) * lipCorner * 0.0056;
-      sy = lipCorner * 0.0076 + cheekLift * 0.0034;
+        Math.exp(-((absX - 0.455) ** 2 / 0.05 + (y + 0.14) ** 2 / 0.03)) * frontMask;
+      sx = Math.sign(x) * lipCorner * 0.0054;
+      sy = lipCorner * 0.0074 + cheekLift * 0.0034;
       sz = -lipCorner * 0.0024 + cheekLift * 0.0032;
 
       // 3. Serious
       const browFrown =
-        Math.exp(-((Math.abs(x) - 0.22) ** 2 / 0.038 + (y - 0.142) ** 2 / 0.012)) * frontMask;
-      const lipFirm = Math.exp(-(x ** 2 / 0.068 + (y - seamY) ** 2 / 0.0085)) * frontMask;
-      rrx = -Math.sign(x) * browFrown * 0.0032;
-      rry = -browFrown * 0.0052 - lipFirm * 0.0014;
-      rrz = browFrown * 0.0036 - lipFirm * 0.0018;
+        Math.exp(-((absX - 0.21) ** 2 / 0.036 + (y - 0.146) ** 2 / 0.012)) * frontMask;
+      const lipFirm = Math.exp(-(x ** 2 / 0.078 + (y - seamY) ** 2 / 0.0085)) * frontMask;
+      rrx = -Math.sign(x) * browFrown * 0.0028;
+      rry = -browFrown * 0.0044 - lipFirm * 0.0012;
+      rrz = browFrown * 0.0032 - lipFirm * 0.0016;
 
       // 4. MouthOpen
       if (iy <= seamRow) {
         const upperLipLift =
-          smoothstep(seamY + 0.1, seamY - 0.002, y) * Math.exp(-(x * x) / 0.065) * frontMask;
+          smoothstep(seamY + 0.1, seamY - 0.002, y) * Math.exp(-(x * x) / 0.076) * frontMask;
         moy = upperLipLift * 0.003;
         moz = upperLipLift * 0.0012;
       } else {
         const tNearLip = smoothstep(seamY - 0.22, seamY, y);
         const slitProfile =
-          Math.abs(x) < 0.345 ? Math.cos((Math.abs(x) / 0.345) * Math.PI * 0.5) : 0;
-        const jawWideProfile = Math.exp(-(x * x) / 0.22);
+          absX < 0.375 ? Math.cos((absX / 0.375) * Math.PI * 0.5) : 0;
+        const jawWideProfile = Math.exp(-(x * x) / 0.24);
         const latProfile = slitProfile * tNearLip + jawWideProfile * (1 - tNearLip);
         const jawT = smoothstep(-0.96, -0.76, y);
         const jawDrop = latProfile * jawT * frontMask;
@@ -198,8 +346,8 @@ export function createSculptedHeadWithMorphs(
 
       // 5. BrowUp
       const browLift =
-        Math.exp(-((Math.abs(x) - 0.38) ** 2 / 0.072 + (y - 0.155) ** 2 / 0.019)) * frontMask;
-      buy = browLift * 0.0078;
+        Math.exp(-((absX - 0.365) ** 2 / 0.07 + (y - 0.158) ** 2 / 0.019)) * frontMask;
+      buy = browLift * 0.0076;
       buz = browLift * 0.0016;
     }
 
@@ -434,12 +582,12 @@ export function createSculptedHeadWithMorphs(
     }
   }
 
-  appendTeethArch(0.021, 0.0205, 0.0668, -0.0425, -0.053, false, 0.0, 0.0);
-  appendTeethArch(0.019, 0.0185, 0.066, -0.0508, -0.06, true, -0.0162, -0.0044);
+  appendTeethArch(0.021, 0.017, 0.0585, -0.0425, -0.053, false, 0.0, 0.0);
+  appendTeethArch(0.019, 0.0155, 0.0578, -0.0508, -0.06, true, -0.0162, -0.0044);
 
-  const tongueGeo = new THREE.SphereGeometry(0.0145, 14, 10);
-  tongueGeo.scale(1.02, 0.42, 1.22);
-  tongueGeo.translate(headCenter.x, headCenter.y - 0.0565, headCenter.z + 0.061);
+  const tongueGeo = new THREE.SphereGeometry(0.014, 14, 10);
+  tongueGeo.scale(1.02, 0.42, 1.15);
+  tongueGeo.translate(headCenter.x, headCenter.y - 0.0565, headCenter.z + 0.054);
   remapUVsToRect(tongueGeo, 0.145, 0.228, 0.02, 0.088);
   const tPos = tongueGeo.attributes.position;
   const tNorm = tongueGeo.attributes.normal;
