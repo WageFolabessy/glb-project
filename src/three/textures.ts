@@ -173,12 +173,12 @@ export class AvatarTextureSet {
     this.leatherPatchTexture = leatherPatch.texture;
 
     const denimBump = makeCanvasTex(512, 512, true, true, true);
-    denimBump.texture.repeat.set(6, 6);
+    denimBump.texture.repeat.set(7, 7);
     this.denimBumpCanvas = denimBump.canvas;
     this.denimBumpTexture = denimBump.texture;
 
     const denimRough = makeCanvasTex(512, 512, true, true, true);
-    denimRough.texture.repeat.set(6, 6);
+    denimRough.texture.repeat.set(7, 7);
     this.denimRoughnessCanvas = denimRough.canvas;
     this.denimRoughnessTexture = denimRough.texture;
 
@@ -593,49 +593,88 @@ export class AvatarTextureSet {
   }
 
   redrawFabricPbrMaps(): void {
-    // 1. Seamless 3x1 diagonal denim twill bump + roughness maps
+    // 1. Seamless high-relief 3x1 right-hand diagonal denim twill bump + roughness maps
     const dbCtx = this.denimBumpCanvas.getContext('2d');
     const drCtx = this.denimRoughnessCanvas.getContext('2d');
     if (dbCtx && drCtx) {
       const w = this.denimBumpCanvas.width;
       const h = this.denimBumpCanvas.height;
 
-      dbCtx.fillStyle = '#787878';
+      dbCtx.fillStyle = '#747474';
       dbCtx.fillRect(0, 0, w, h);
-      drCtx.fillStyle = 'rgb(218, 218, 218)';
+      drCtx.fillStyle = 'rgb(220, 220, 220)';
       drCtx.fillRect(0, 0, w, h);
 
-      // Exact periodic diagonal twill (step divides w cleanly so RepeatWrapping tiles seamlessly)
+      // Crisp periodic 3x1 diagonal twill ribs (4px period divides 512 cleanly for seamless RepeatWrapping)
+      // Batched into single Canvas2D path calls per pass for instant texture generation
       const step = 4;
+      dbCtx.strokeStyle = 'rgba(236, 236, 236, 0.86)';
+      dbCtx.lineWidth = 2.05;
+      dbCtx.beginPath();
       for (let x = -h; x < w + h; x += step) {
-        const bright = ((x / step) & 1) === 0;
-        dbCtx.strokeStyle = bright ? 'rgba(204, 204, 204, 0.72)' : 'rgba(72, 72, 72, 0.58)';
-        dbCtx.lineWidth = 1.65;
-        dbCtx.beginPath();
         dbCtx.moveTo(x, 0);
         dbCtx.lineTo(x + h, h);
-        dbCtx.stroke();
+      }
+      dbCtx.stroke();
 
-        drCtx.strokeStyle = bright ? 'rgba(196, 196, 196, 0.5)' : 'rgba(236, 236, 236, 0.5)';
-        drCtx.lineWidth = 1.6;
-        drCtx.beginPath();
+      dbCtx.strokeStyle = 'rgba(34, 34, 34, 0.82)';
+      dbCtx.lineWidth = 1.15;
+      dbCtx.beginPath();
+      for (let x = -h; x < w + h; x += step) {
+        dbCtx.moveTo(x + 2.1, 0);
+        dbCtx.lineTo(x + h + 2.1, h);
+      }
+      dbCtx.stroke();
+
+      // Matching roughness contrast: raised warp ridges catch gentle sheen, grooves stay matte
+      drCtx.strokeStyle = 'rgba(186, 186, 186, 0.62)';
+      drCtx.lineWidth = 2.0;
+      drCtx.beginPath();
+      for (let x = -h; x < w + h; x += step) {
         drCtx.moveTo(x, 0);
         drCtx.lineTo(x + h, h);
-        drCtx.stroke();
+      }
+      drCtx.stroke();
+
+      drCtx.strokeStyle = 'rgba(246, 246, 246, 0.62)';
+      drCtx.lineWidth = 1.2;
+      drCtx.beginPath();
+      for (let x = -h; x < w + h; x += step) {
+        drCtx.moveTo(x + 2.1, 0);
+        drCtx.lineTo(x + h + 2.1, h);
+      }
+      drCtx.stroke();
+
+      // Interlocking horizontal weft cross-hatch threads (visible yarn texture up close)
+      for (let y = 0; y < h; y += 4) {
+        dbCtx.fillStyle = y % 8 === 0 ? 'rgba(38, 38, 38, 0.34)' : 'rgba(202, 202, 202, 0.22)';
+        dbCtx.fillRect(0, y, w, 1.1);
+        drCtx.fillStyle = y % 8 === 0 ? 'rgba(242, 242, 242, 0.24)' : 'rgba(196, 196, 196, 0.18)';
+        drCtx.fillRect(0, y, w, 1);
       }
 
-      // Cross weft & natural ring-spun cotton slub streaks
-      for (let y = 0; y < h; y += 4) {
-        dbCtx.fillStyle = y % 8 === 0 ? 'rgba(48, 48, 48, 0.24)' : 'rgba(176, 176, 176, 0.14)';
-        dbCtx.fillRect(0, y, w, 1);
-      }
-      for (let s = 0; s < 140; s++) {
-        const sx = (s * 83) % w;
-        const sy = (s * 139) % h;
-        const slen = 16 + (s % 28);
-        dbCtx.fillStyle = s % 2 === 0 ? 'rgba(186, 186, 186, 0.25)' : 'rgba(92, 92, 92, 0.22)';
+      // Authentic ring-spun cotton warp slub & weft nep height/roughness micro-variation
+      for (let s = 0; s < 220; s++) {
+        const sx = (s * 83 + 17) % w;
+        const sy = (s * 139 + 31) % h;
+        const slen = 14 + (s % 34);
+        const bright = s % 2 === 0;
+        dbCtx.fillStyle = bright ? 'rgba(218, 218, 218, 0.34)' : 'rgba(64, 64, 64, 0.30)';
         dbCtx.fillRect(sx, sy, 2, slen);
         if (sy + slen > h) dbCtx.fillRect(sx, 0, 2, sy + slen - h);
+
+        drCtx.fillStyle = bright ? 'rgba(192, 192, 192, 0.28)' : 'rgba(240, 240, 240, 0.24)';
+        drCtx.fillRect(sx, sy, 2, slen);
+        if (sy + slen > h) drCtx.fillRect(sx, 0, 2, sy + slen - h);
+      }
+      // Subtle horizontal weft neps
+      for (let s = 0; s < 140; s++) {
+        const sx = (s * 127 + 5) % w;
+        const sy = (s * 61 + 19) % h;
+        const slen = 10 + (s % 22);
+        dbCtx.fillStyle = s % 3 === 0 ? 'rgba(210, 210, 210, 0.24)' : 'rgba(68, 68, 68, 0.20)';
+        dbCtx.fillRect(sx, sy, slen, 1.5);
+        if (sx + slen > w) dbCtx.fillRect(0, sy, sx + slen - w, 1.5);
       }
 
       this.denimBumpTexture.needsUpdate = true;
@@ -1685,45 +1724,396 @@ export class AvatarTextureSet {
     const h = this.jacketCanvas.height;
 
     const isIndigo = state.jacketStyle === 'indigo_trucker';
-    ctx.fillStyle = isIndigo ? '#4c6d8e' : '#3a3c3e';
+    const isOpen = state.jacketOpen;
+
+    // Rich 14oz selvedge trucker denim palette
+    const baseHex = isIndigo ? '#3f6286' : '#35383c';
+    const twillLight = isIndigo ? 'rgba(208, 230, 248, 0.135)' : 'rgba(220, 226, 234, 0.088)';
+    const twillDark = isIndigo ? 'rgba(18, 34, 52, 0.135)' : 'rgba(10, 12, 16, 0.15)';
+    const weftShade = isIndigo ? 'rgba(20, 38, 58, 0.09)' : 'rgba(12, 14, 18, 0.10)';
+    const slubLight = isIndigo ? 'rgba(196, 222, 246, 0.07)' : 'rgba(186, 192, 200, 0.05)';
+    const slubDark = isIndigo ? 'rgba(16, 30, 48, 0.08)' : 'rgba(10, 12, 15, 0.085)';
+    const fadeRGB = isIndigo ? '176, 208, 236' : '168, 174, 182';
+    // Classic golden-ochre tobacco thread on Indigo; authentic aged-pewter contrast stitch on Charcoal
+    const stitchMain = isIndigo ? 'rgba(222, 170, 88, 0.88)' : 'rgba(150, 156, 166, 0.72)';
+    const stitchDark = isIndigo ? 'rgba(20, 32, 46, 0.54)' : 'rgba(8, 10, 14, 0.64)';
+    const seamFade = isIndigo ? 'rgba(196, 224, 248, 0.11)' : 'rgba(184, 190, 200, 0.075)';
+
+    ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = isIndigo ? 'rgba(210, 228, 245, 0.11)' : 'rgba(220, 224, 228, 0.08)';
-    ctx.lineWidth = 1.4;
-    for (let i = -h; i < w + h; i += 6) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i - h * 0.65, h);
-      ctx.stroke();
+    // 1. Full-canvas 3x1 right-hand diagonal denim twill weave (batched single-path passes)
+    const twillStep = 4;
+    ctx.strokeStyle = twillLight;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (let x = -h; x < w + h; x += twillStep) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + h, h);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = twillDark;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    for (let x = -h; x < w + h; x += twillStep) {
+      ctx.moveTo(x + 2, 0);
+      ctx.lineTo(x + h + 2, h);
+    }
+    ctx.stroke();
+
+    // 2. Interlocking horizontal cotton weft & ring-spun vertical warp slub streaks (tate-ochi)
+    ctx.fillStyle = weftShade;
+    for (let y = 0; y < h; y += 4) {
+      ctx.fillRect(0, y, w, 1);
+    }
+    for (let s = 0; s < 420; s++) {
+      const sx = (s * 97 + 17) % w;
+      const sy = (s * 163 + 23) % h;
+      const slen = 22 + (s % 56);
+      ctx.fillStyle = s % 3 === 0 ? slubDark : slubLight;
+      ctx.fillRect(sx, sy, 1.5, slen);
     }
 
-    const fadeColor = isIndigo ? 'rgba(170, 200, 228, 0.08)' : 'rgba(165, 168, 170, 0.07)';
-    for (let k = 0; k < 6; k++) {
-      const gx = w * (0.2 + ((k * 0.27) % 0.65));
-      const gy = h * (0.18 + ((k * 0.31) % 0.65));
-      const grad = ctx.createRadialGradient(gx, gy, 30, gx, gy, 240);
-      grad.addColorStop(0, fadeColor);
+    // Soft organic stone-washed tonal depth across garment panels
+    for (let k = 0; k < 8; k++) {
+      const gx = w * (0.08 + ((k * 0.19) % 0.82));
+      const gy = h * (0.14 + ((k * 0.29) % 0.72));
+      const grad = ctx.createRadialGradient(gx, gy, 24, gx, gy, 210);
+      grad.addColorStop(0, `rgba(${fadeRGB}, ${isIndigo ? 0.09 : 0.06})`);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
     }
 
-    ctx.strokeStyle = isIndigo ? 'rgba(206, 162, 92, 0.74)' : 'rgba(24, 26, 28, 0.75)';
-    ctx.setLineDash([7, 4]);
-    ctx.lineWidth = 2.5;
-    [0.2, 0.35, 0.65, 0.8].forEach((xf) => {
+    // Helper: tailored felled denim double-needle seam (fine realistic thread, tight roping halo)
+    const drawFelledSeam = (
+      x0: number,
+      y0: number,
+      x1: number,
+      y1: number,
+      twinOffset = 3.6,
+      lineW = 1.45,
+      dash: number[] = [5.5, 3.5]
+    ) => {
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+
+      ctx.save();
+      ctx.setLineDash([]);
+      // Subtle tight ridge fade along raised felled welt
+      ctx.strokeStyle = seamFade;
+      ctx.lineWidth = Math.abs(twinOffset) + 3.2;
       ctx.beginPath();
-      ctx.moveTo(w * xf, 0);
-      ctx.lineTo(w * xf, h);
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
       ctx.stroke();
-    });
-    [0.22, 0.88].forEach((yf) => {
+
+      // Recessed center felled seam groove
+      ctx.strokeStyle = stitchDark;
+      ctx.lineWidth = 1.75;
       ctx.beginPath();
-      ctx.moveTo(0, h * yf);
-      ctx.lineTo(w, h * yf);
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
       ctx.stroke();
-    });
-    ctx.setLineDash([]);
+
+      // Twin double-needle contrast stitches
+      const offsets = twinOffset === 0 ? [0] : [-twinOffset * 0.5, twinOffset * 0.5];
+      for (const off of offsets) {
+        ctx.strokeStyle = stitchDark;
+        ctx.setLineDash(dash);
+        ctx.lineWidth = lineW + 0.65;
+        ctx.beginPath();
+        ctx.moveTo(x0 + nx * off + 0.55, y0 + ny * off + 0.55);
+        ctx.lineTo(x1 + nx * off + 0.55, y1 + ny * off + 0.55);
+        ctx.stroke();
+
+        ctx.strokeStyle = stitchMain;
+        ctx.lineWidth = lineW;
+        ctx.beginPath();
+        ctx.moveTo(x0 + nx * off, y0 + ny * off);
+        ctx.lineTo(x1 + nx * off, y1 + ny * off);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    // =========================================================================
+    // ZONE A (u: 0.00..0.58): TRUCKER JACKET TORSO
+    // canvasY = (1 - v) * h -> 0 = neck top, h = bottom waistband hem
+    // =========================================================================
+    const torsoW = w * 0.58;
+    const wbTopY = h * 0.916;
+    const yokeY = h * 0.22;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, torsoW, h);
+    ctx.clip();
+
+    // Subtle shoulder/chest highlight & waist-gather drape shading (matches 3D torso folds)
+    const chestFade = ctx.createLinearGradient(0, h * 0.14, 0, h * 0.58);
+    chestFade.addColorStop(0, `rgba(${fadeRGB}, ${isIndigo ? 0.10 : 0.068})`);
+    chestFade.addColorStop(0.55, `rgba(${fadeRGB}, 0.025)`);
+    chestFade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = chestFade;
+    ctx.fillRect(0, h * 0.14, torsoW, h * 0.44);
+
+    // Soft waist-gather drape shading right above the waistband (y: 0.64..0.91)
+    for (let f = 0; f < 9; f++) {
+      const fx = torsoW * (0.08 + f * 0.105);
+      const fw = 24 + (f % 3) * 8;
+      const gDark = ctx.createLinearGradient(fx - fw, 0, fx + fw, 0);
+      gDark.addColorStop(0, 'rgba(0,0,0,0)');
+      gDark.addColorStop(0.42, 'rgba(0,0,0,0.11)');
+      gDark.addColorStop(0.68, `rgba(${fadeRGB}, 0.055)`);
+      gDark.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gDark;
+      ctx.fillRect(fx - fw, h * 0.64, fw * 2, h * 0.28);
+    }
+
+    // Horizontal front & back shoulder yoke felled seam
+    drawFelledSeam(0, yokeY, torsoW, yokeY, 3.8, 1.5, [5.5, 3.5]);
+
+    // Iconic Type III Trucker vertical V-pleat seams + side seams + back panel seams
+    if (isOpen) {
+      drawFelledSeam(torsoW * 0.042, yokeY, torsoW * 0.052, wbTopY, 3.4, 1.45);
+      drawFelledSeam(torsoW * 0.102, yokeY, torsoW * 0.092, wbTopY, 3.4, 1.45);
+      drawFelledSeam(torsoW * 0.958, yokeY, torsoW * 0.948, wbTopY, 3.4, 1.45);
+      drawFelledSeam(torsoW * 0.898, yokeY, torsoW * 0.908, wbTopY, 3.4, 1.45);
+      // Side seams (left uFrac=0.195, right uFrac=0.805)
+      drawFelledSeam(torsoW * 0.195, h * 0.24, torsoW * 0.195, wbTopY, 3.6, 1.4);
+      drawFelledSeam(torsoW * 0.805, h * 0.24, torsoW * 0.805, wbTopY, 3.6, 1.4);
+      // Back vertical Type III panel seams (uFrac=0.355, 0.645)
+      drawFelledSeam(torsoW * 0.355, yokeY, torsoW * 0.375, wbTopY, 3.6, 1.45);
+      drawFelledSeam(torsoW * 0.645, yokeY, torsoW * 0.625, wbTopY, 3.6, 1.45);
+
+      // Front button placket borders on both open edges
+      drawFelledSeam(torsoW * 0.017, h * 0.03, torsoW * 0.017, h * 0.98, 0, 1.45, [5, 3]);
+      drawFelledSeam(torsoW * 0.983, h * 0.03, torsoW * 0.983, h * 0.98, 0, 1.45, [5, 3]);
+      // Subtle woven buttonhole bar-tacks down left open placket
+      ctx.fillStyle = stitchDark;
+      ctx.strokeStyle = stitchMain;
+      ctx.lineWidth = 1.4;
+      for (let b = 0; b < 5; b++) {
+        const by = h * (0.12 + b * 0.185);
+        ctx.fillRect(torsoW * 0.004, by - 1.8, 7.5, 3.6);
+        ctx.strokeRect(torsoW * 0.004, by - 1.8, 7.5, 3.6);
+      }
+    } else {
+      // Closed jacket: center front placket at uFrac = 0.50
+      drawFelledSeam(torsoW * 0.484, h * 0.03, torsoW * 0.484, h * 0.98, 0, 1.45, [5, 3]);
+      drawFelledSeam(torsoW * 0.516, h * 0.03, torsoW * 0.516, h * 0.98, 0, 1.45, [5, 3]);
+      drawFelledSeam(torsoW * 0.415, yokeY, torsoW * 0.425, wbTopY, 3.4, 1.45);
+      drawFelledSeam(torsoW * 0.458, yokeY, torsoW * 0.450, wbTopY, 3.4, 1.45);
+      drawFelledSeam(torsoW * 0.585, yokeY, torsoW * 0.575, wbTopY, 3.4, 1.45);
+      drawFelledSeam(torsoW * 0.542, yokeY, torsoW * 0.550, wbTopY, 3.4, 1.45);
+      drawFelledSeam(torsoW * 0.25, h * 0.24, torsoW * 0.25, wbTopY, 3.6, 1.4);
+      drawFelledSeam(torsoW * 0.75, h * 0.24, torsoW * 0.75, wbTopY, 3.6, 1.4);
+      drawFelledSeam(torsoW * 0.11, yokeY, torsoW * 0.125, wbTopY, 3.6, 1.45);
+      drawFelledSeam(torsoW * 0.89, yokeY, torsoW * 0.875, wbTopY, 3.6, 1.45);
+    }
+
+    // Bottom waistband hem band: diagonal roping highlights + recessed seam + twin topstitch
+    for (let rx = 0; rx < torsoW; rx += 22) {
+      const ropeGrad = ctx.createLinearGradient(rx, wbTopY, rx + 14, h);
+      ropeGrad.addColorStop(0, 'rgba(0,0,0,0.14)');
+      ropeGrad.addColorStop(0.5, `rgba(${fadeRGB}, 0.095)`);
+      ropeGrad.addColorStop(1, 'rgba(0,0,0,0.16)');
+      ctx.fillStyle = ropeGrad;
+      ctx.fillRect(rx, wbTopY, 12, h - wbTopY);
+    }
+    drawFelledSeam(0, wbTopY, torsoW, wbTopY, 3.6, 1.55, [5.5, 3.5]);
+    drawFelledSeam(0, h * 0.985, torsoW, h * 0.985, 0, 1.5, [5.5, 3.5]);
+    ctx.restore();
+
+    // =========================================================================
+    // ZONE B (u: 0.60..0.84): JACKET SLEEVES (v = 0 shoulder -> 1 cuff)
+    // canvasY: 0.02..0.14 = wrist cuff, 0.38..0.53 = localized inner-elbow AO, 0.95 = shoulder
+    // =========================================================================
+    const slX0 = w * 0.60;
+    const slW = w * 0.24;
+    const cuffBotY = h * 0.135;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(slX0, 0, slW, h);
+    ctx.clip();
+
+    // Full-length outer & inner sleeve felled double-needle seams
+    drawFelledSeam(slX0 + slW * 0.24, cuffBotY, slX0 + slW * 0.24, h * 0.96, 3.2, 1.4, [5, 3.5]);
+    drawFelledSeam(slX0 + slW * 0.76, cuffBotY, slX0 + slW * 0.76, h * 0.96, 3.2, 1.4, [5, 3.5]);
+
+    // Soft, feathered localized inner-elbow crease AO & natural cotton wear (u centered around inner elbow slW * 0.50, never wrapping like biker stripes!)
+    ctx.save();
+    ctx.lineCap = 'round';
+    const elbowCenterX = slX0 + slW * 0.5;
+    const elbowSoftGrad = ctx.createRadialGradient(
+      elbowCenterX,
+      h * 0.455,
+      8,
+      elbowCenterX,
+      h * 0.455,
+      slW * 0.44
+    );
+    elbowSoftGrad.addColorStop(0, 'rgba(6, 8, 12, 0.16)');
+    elbowSoftGrad.addColorStop(0.6, 'rgba(6, 8, 12, 0.06)');
+    elbowSoftGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = elbowSoftGrad;
+    ctx.fillRect(slX0, h * 0.34, slW, h * 0.23);
+
+    // Organic feathered inner-elbow chevron creases (strictly localized to inner cubital fossa)
+    for (let k = -1; k <= 1; k++) {
+      const cy = h * (0.455 + k * 0.031);
+      const span = slW * (0.28 - Math.abs(k) * 0.04);
+      const tilt = k * 3.5;
+
+      const creaseGrad = ctx.createLinearGradient(elbowCenterX - span, cy, elbowCenterX + span, cy);
+      creaseGrad.addColorStop(0, 'rgba(6, 8, 12, 0)');
+      creaseGrad.addColorStop(0.5, 'rgba(6, 8, 12, 0.20)');
+      creaseGrad.addColorStop(1, 'rgba(6, 8, 12, 0)');
+      ctx.strokeStyle = creaseGrad;
+      ctx.lineWidth = 4.4;
+      ctx.beginPath();
+      ctx.moveTo(elbowCenterX - span, cy - 3 + tilt);
+      ctx.quadraticCurveTo(elbowCenterX, cy + 5, elbowCenterX + span, cy - 2 - tilt);
+      ctx.stroke();
+
+      const ridgeGrad = ctx.createLinearGradient(elbowCenterX - span, cy, elbowCenterX + span, cy);
+      ridgeGrad.addColorStop(0, `rgba(${fadeRGB}, 0)`);
+      ridgeGrad.addColorStop(0.5, `rgba(${fadeRGB}, ${isIndigo ? 0.13 : 0.085})`);
+      ridgeGrad.addColorStop(1, `rgba(${fadeRGB}, 0)`);
+      ctx.strokeStyle = ridgeGrad;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(elbowCenterX - span * 0.9, cy - 8 + tilt);
+      ctx.quadraticCurveTo(elbowCenterX, cy - 1, elbowCenterX + span * 0.9, cy - 7 - tilt);
+      ctx.stroke();
+    }
+
+    // Subtle soft forearm break shadow right above the stiff wrist cuff (feathered, never banded)
+    const stackAo = ctx.createLinearGradient(0, cuffBotY, 0, cuffBotY + h * 0.065);
+    stackAo.addColorStop(0, 'rgba(6, 8, 12, 0.22)');
+    stackAo.addColorStop(0.45, `rgba(${fadeRGB}, ${isIndigo ? 0.08 : 0.05})`);
+    stackAo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = stackAo;
+    ctx.fillRect(slX0, cuffBotY, slW, h * 0.065);
+    ctx.restore();
+
+    // Tailored wrist cuff band (canvasY: 0.02..0.135) with roping & crisp twin stitching
+    const cuffGrad = ctx.createLinearGradient(0, h * 0.02, 0, cuffBotY);
+    cuffGrad.addColorStop(0, `rgba(${fadeRGB}, 0.09)`);
+    cuffGrad.addColorStop(0.5, 'rgba(0,0,0,0)');
+    cuffGrad.addColorStop(1, 'rgba(0,0,0,0.20)');
+    ctx.fillStyle = cuffGrad;
+    ctx.fillRect(slX0, h * 0.02, slW, cuffBotY - h * 0.02);
+    drawFelledSeam(slX0, cuffBotY, slX0 + slW, cuffBotY, 3.2, 1.5, [5, 3.2]);
+    drawFelledSeam(slX0, h * 0.036, slX0 + slW, h * 0.036, 0, 1.45, [5, 3.2]);
+    ctx.restore();
+
+    // =========================================================================
+    // ZONE C1 (u: 0.86..0.99, v: 0.52..0.98 -> canvasY: 0.02..0.48): COLLAR
+    // =========================================================================
+    const colX0 = w * 0.86;
+    const colW = w * 0.13;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(colX0, h * 0.01, colW, h * 0.48);
+    ctx.clip();
+
+    // High-density local diagonal twill grain so collar texel sharpness matches torso 1:1
+    ctx.strokeStyle = twillLight;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    for (let x = colX0 - h * 0.5; x < colX0 + colW + h * 0.5; x += 2.6) {
+      ctx.moveTo(x, h * 0.01);
+      ctx.lineTo(x + h * 0.48, h * 0.49);
+    }
+    ctx.stroke();
+
+    // Matte collar neck-fold AO shadow (deep inside turn-down crease, zero chalky highlight!)
+    const colFold = ctx.createLinearGradient(0, h * 0.22, 0, h * 0.35);
+    colFold.addColorStop(0, 'rgba(0,0,0,0)');
+    colFold.addColorStop(0.45, 'rgba(0,0,0,0.28)');
+    colFold.addColorStop(1, 'rgba(0,0,0,0.06)');
+    ctx.fillStyle = colFold;
+    ctx.fillRect(colX0, h * 0.22, colW, h * 0.13);
+
+    // Subtle crisp collar leaf perimeter topstitching (inset cleanly on the outer folded leaf)
+    drawFelledSeam(colX0 + 5, h * 0.118, colX0 + colW - 5, h * 0.118, 2.8, 1.45, [5, 3]);
+    drawFelledSeam(colX0 + 8, h * 0.11, colX0 + 8, h * 0.26, 0, 1.35, [4.5, 3]);
+    drawFelledSeam(colX0 + colW - 8, h * 0.11, colX0 + colW - 8, h * 0.26, 0, 1.35, [4.5, 3]);
+    ctx.restore();
+
+    // =========================================================================
+    // ZONE C2 (u: 0.86..0.99, v: 0.02..0.48 -> canvasY: 0.52..0.98): POCKETS & FLAPS
+    // =========================================================================
+    const pktY0 = h * 0.52;
+    const pktH = h * 0.46;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(colX0, pktY0, colW, pktH);
+    ctx.clip();
+
+    // High-density local diagonal twill grain so 3D pockets & flaps match torso crispness!
+    ctx.strokeStyle = twillLight;
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    for (let x = colX0 - pktH; x < colX0 + colW + pktH; x += 2.5) {
+      ctx.moveTo(x, pktY0);
+      ctx.lineTo(x + pktH, pktY0 + pktH);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = twillDark;
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    for (let x = colX0 - pktH; x < colX0 + colW + pktH; x += 2.5) {
+      ctx.moveTo(x + 1.25, pktY0);
+      ctx.lineTo(x + pktH + 1.25, pktY0 + pktH);
+    }
+    ctx.stroke();
+
+    // Subtle pocket body shading & edge depth
+    const pktGlow = ctx.createRadialGradient(
+      colX0 + colW * 0.5,
+      pktY0 + pktH * 0.52,
+      8,
+      colX0 + colW * 0.5,
+      pktY0 + pktH * 0.52,
+      pktH * 0.48
+    );
+    pktGlow.addColorStop(0, `rgba(${fadeRGB}, ${isIndigo ? 0.08 : 0.055})`);
+    pktGlow.addColorStop(1, 'rgba(0,0,0,0.16)');
+    ctx.fillStyle = pktGlow;
+    ctx.fillRect(colX0, pktY0, colW, pktH);
+
+    // Crisp double-needle perimeter pocket/flap topstitching inset well onto flat visible face
+    const insU = 14;
+    const insV = 22;
+    drawFelledSeam(colX0 + insU, pktY0 + insV, colX0 + colW - insU, pktY0 + insV, 3.0, 1.65, [5, 3]);
+    drawFelledSeam(
+      colX0 + insU,
+      pktY0 + pktH - insV,
+      colX0 + colW - insU,
+      pktY0 + pktH - insV,
+      3.0,
+      1.65,
+      [5, 3]
+    );
+    drawFelledSeam(colX0 + insU, pktY0 + insV, colX0 + insU, pktY0 + pktH - insV, 3.0, 1.65, [5, 3]);
+    drawFelledSeam(
+      colX0 + colW - insU,
+      pktY0 + insV,
+      colX0 + colW - insU,
+      pktY0 + pktH - insV,
+      3.0,
+      1.65,
+      [5, 3]
+    );
+    ctx.restore();
 
     this.jacketTexture.needsUpdate = true;
   }
@@ -1734,59 +2124,74 @@ export class AvatarTextureSet {
     const w = this.pantsCanvas.width;
     const h = this.pantsCanvas.height;
 
-    let baseHex = '#181a1f';
-    let twillColor = 'rgba(218, 224, 234, 0.042)';
-    let slubLight = 'rgba(205, 212, 224, 0.032)';
-    let weftColor = 'rgba(14, 16, 20, 0.075)';
-    let stitchColor = 'rgba(128, 128, 134, 0.62)';
-    let pocketStitch = 'rgba(156, 148, 136, 0.84)';
-    let whiskerColor = 'rgba(142, 148, 158, 0.11)';
+    let baseHex = '#1a1c22';
+    let twillColor = 'rgba(220, 228, 240, 0.088)';
+    let twillDark = 'rgba(6, 8, 12, 0.18)';
+    let slubLight = 'rgba(205, 214, 228, 0.062)';
+    let weftColor = 'rgba(10, 12, 16, 0.115)';
+    let stitchColor = 'rgba(154, 152, 156, 0.78)';
+    let pocketStitch = 'rgba(182, 168, 148, 0.90)';
+    let whiskerColor = 'rgba(162, 170, 182, 0.17)';
+    let foldShadow = 'rgba(4, 6, 10, 0.34)';
 
     if (state.pantsStyle === 'slate_blue') {
       baseHex = '#325978';
-      twillColor = 'rgba(206, 228, 246, 0.062)';
-      slubLight = 'rgba(182, 214, 238, 0.045)';
-      weftColor = 'rgba(18, 36, 54, 0.068)';
-      stitchColor = 'rgba(222, 178, 102, 0.78)';
-      pocketStitch = 'rgba(224, 176, 96, 0.90)';
-      whiskerColor = 'rgba(186, 216, 240, 0.12)';
+      twillColor = 'rgba(214, 234, 250, 0.115)';
+      twillDark = 'rgba(14, 30, 48, 0.15)';
+      slubLight = 'rgba(188, 218, 242, 0.075)';
+      weftColor = 'rgba(16, 34, 52, 0.095)';
+      stitchColor = 'rgba(228, 182, 102, 0.88)';
+      pocketStitch = 'rgba(232, 182, 96, 0.95)';
+      whiskerColor = 'rgba(196, 224, 246, 0.18)';
+      foldShadow = 'rgba(10, 22, 36, 0.28)';
     } else if (state.pantsStyle === 'ice_blue') {
       baseHex = '#a2b5c5';
-      twillColor = 'rgba(255, 255, 255, 0.095)';
-      slubLight = 'rgba(246, 252, 255, 0.06)';
-      weftColor = 'rgba(72, 90, 108, 0.052)';
-      stitchColor = 'rgba(98, 112, 128, 0.66)';
-      pocketStitch = 'rgba(136, 114, 88, 0.84)';
-      whiskerColor = 'rgba(245, 250, 255, 0.16)';
+      twillColor = 'rgba(255, 255, 255, 0.14)';
+      twillDark = 'rgba(62, 80, 98, 0.095)';
+      slubLight = 'rgba(248, 253, 255, 0.09)';
+      weftColor = 'rgba(68, 86, 104, 0.072)';
+      stitchColor = 'rgba(92, 106, 122, 0.78)';
+      pocketStitch = 'rgba(146, 118, 86, 0.90)';
+      whiskerColor = 'rgba(248, 252, 255, 0.22)';
+      foldShadow = 'rgba(48, 64, 80, 0.20)';
     }
 
     ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, w, h);
 
-    // 3x1 Right-Hand Diagonal Denim Twill
+    // Crisp 3x1 Right-Hand Diagonal Denim Twill (batched single-path passes)
     const twillStep = w / 256;
     ctx.strokeStyle = twillColor;
-    ctx.lineWidth = 1.05;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
     for (let x = -w; x < w * 2; x += twillStep) {
-      ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x + w, h);
-      ctx.stroke();
     }
+    ctx.stroke();
+
+    ctx.strokeStyle = twillDark;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    for (let x = -w; x < w * 2; x += twillStep) {
+      ctx.moveTo(x + twillStep * 0.52, 0);
+      ctx.lineTo(x + w + twillStep * 0.52, h);
+    }
+    ctx.stroke();
 
     // Horizontal weft grain
     ctx.fillStyle = weftColor;
-    for (let y = 0; y < h; y += 5) {
+    for (let y = 0; y < h; y += 4) {
       ctx.fillRect(0, y, w, 1);
     }
 
     // Authentic ring-spun vertical warp slub streaks (tate-ochi)
     ctx.fillStyle = slubLight;
-    for (let s = 0; s < 320; s++) {
+    for (let s = 0; s < 440; s++) {
       const sx = (s * 97 + 13) % w;
       const sy = (s * 173 + 29) % h;
-      const slen = 28 + (s % 64);
-      ctx.fillRect(sx, sy, 1.4, slen);
+      const slen = 26 + (s % 68);
+      ctx.fillRect(sx, sy, 1.5, slen);
     }
 
     const trouserTopY = Math.round(h * 0.2);
@@ -1796,93 +2201,154 @@ export class AvatarTextureSet {
     ctx.rect(0, trouserTopY, w, h - trouserTopY);
     ctx.clip();
 
-    // Natural front thigh vertical fades & subtle knee highlight
+    // Natural front thigh vertical fades & sculpted knee highlight
     const fadeCenterAlpha =
-      state.pantsStyle === 'ice_blue' ? 0.17 : state.pantsStyle === 'slate_blue' ? 0.12 : 0.13;
+      state.pantsStyle === 'ice_blue' ? 0.20 : state.pantsStyle === 'slate_blue' ? 0.16 : 0.17;
     const fadeRGB =
       state.pantsStyle === 'ice_blue'
         ? '242, 248, 255'
         : state.pantsStyle === 'slate_blue'
-          ? '172, 206, 232'
-          : '148, 152, 162';
+          ? '178, 212, 238'
+          : '156, 162, 174';
     [0.375, 0.625].forEach((ux) => {
       ctx.save();
-      ctx.translate(w * ux, h * 0.52);
-      ctx.scale(0.52, 1.42);
-      const fade = ctx.createRadialGradient(0, 0, 14, 0, 0, 190);
+      ctx.translate(w * ux, h * 0.50);
+      ctx.scale(0.52, 1.38);
+      const fade = ctx.createRadialGradient(0, 0, 14, 0, 0, 195);
       fade.addColorStop(0, `rgba(${fadeRGB}, ${fadeCenterAlpha})`);
-      fade.addColorStop(0.55, `rgba(${fadeRGB}, ${(fadeCenterAlpha * 0.42).toFixed(3)})`);
+      fade.addColorStop(0.55, `rgba(${fadeRGB}, ${(fadeCenterAlpha * 0.45).toFixed(3)})`);
       fade.addColorStop(1, `rgba(${fadeRGB}, 0)`);
       ctx.fillStyle = fade;
       ctx.fillRect(-210, -240, 420, 480);
       ctx.restore();
+
+      // Subtle worn knee-cap sheen & drape shadow right above/below front knee (y ~ 0.635)
+      ctx.save();
+      ctx.translate(w * ux, h * 0.635);
+      ctx.scale(0.85, 0.58);
+      const kneeGlow = ctx.createRadialGradient(0, 0, 8, 0, 0, 74);
+      kneeGlow.addColorStop(0, `rgba(${fadeRGB}, ${(fadeCenterAlpha * 0.72).toFixed(3)})`);
+      kneeGlow.addColorStop(1, `rgba(${fadeRGB}, 0)`);
+      ctx.fillStyle = kneeGlow;
+      ctx.fillRect(-90, -90, 180, 180);
+      ctx.restore();
     });
 
-    // Subtle organic front hip whiskering (hige) radiating softly from front fly
+    // Authentic organic front hip whiskering (hige): paired light ridge + recessed dark fold trough
     ctx.save();
-    ctx.globalAlpha = 0.58;
-    ctx.strokeStyle = whiskerColor;
     ctx.lineCap = 'round';
     [-1, 1].forEach((side) => {
-      for (let k = 0; k < 4; k++) {
-        ctx.lineWidth = 4.6 - k * 0.65;
-        const y0 = h * (0.314 + k * 0.022);
-        const x0 = w * (0.5 + side * 0.036);
-        const x1 = w * (0.5 + side * (0.14 + k * 0.012));
-        const y1 = y0 - h * (0.01 - k * 0.003);
+      for (let k = 0; k < 5; k++) {
+        const wAmp = 1 - k * 0.12;
+        const y0 = h * (0.305 + k * 0.021);
+        const x0 = w * (0.5 + side * 0.032);
+        const x1 = w * (0.5 + side * (0.148 + k * 0.012));
+        const y1 = y0 - h * (0.011 - k * 0.0028);
+
+        // Dark recessed crease trough just below each whisker ridge
+        ctx.globalAlpha = 0.68 * wAmp;
+        ctx.strokeStyle = foldShadow;
+        ctx.lineWidth = 4.2 - k * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0 + 4.5);
+        ctx.quadraticCurveTo((x0 + x1) * 0.5, y0 + 9, x1, y1 + 3.5);
+        ctx.stroke();
+
+        // Lighter worn ridge crest
+        ctx.globalAlpha = 0.85 * wAmp;
+        ctx.strokeStyle = whiskerColor;
+        ctx.lineWidth = 4.6 - k * 0.55;
         ctx.beginPath();
         ctx.moveTo(x0, y0);
-        ctx.quadraticCurveTo((x0 + x1) * 0.5, y0 + 4, x1, y1);
+        ctx.quadraticCurveTo((x0 + x1) * 0.5, y0 + 4.5, x1, y1);
         ctx.stroke();
       }
     });
-    // Ultra-subtle blended rear knee honeycombs (hachinosu) — soft natural tonal wear, never harsh bars
-    ctx.globalAlpha = 0.24;
-    ctx.lineWidth = 4.5;
-    [0.09, 0.91].forEach((ux) => {
-      for (let k = -1; k <= 1; k++) {
-        const yMid = h * (0.642 + k * 0.018);
+
+    // Crisp yet natural rear-knee honeycombs (hachinosu) aligned 1:1 with 3D behind-knee folds (y ~ 0.60..0.68)
+    [0.095, 0.905].forEach((ux) => {
+      for (let k = -2; k <= 2; k++) {
+        const amp = 1 - Math.abs(k) * 0.2;
+        const yMid = h * (0.642 + k * 0.017);
+
+        // Recessed diagonal chevron crease shadow
+        ctx.globalAlpha = 0.62 * amp;
+        ctx.strokeStyle = foldShadow;
+        ctx.lineWidth = 4.6 - Math.abs(k) * 0.5;
         ctx.beginPath();
-        ctx.moveTo(w * (ux - 0.036), yMid - 3);
-        ctx.quadraticCurveTo(w * ux, yMid + 4, w * (ux + 0.036), yMid - 3);
+        ctx.moveTo(w * (ux - 0.048), yMid - 4);
+        ctx.quadraticCurveTo(w * ux, yMid + 7, w * (ux + 0.048), yMid - 4);
+        ctx.stroke();
+
+        // Highlighted worn honeycomb crest
+        ctx.globalAlpha = 0.56 * amp;
+        ctx.strokeStyle = whiskerColor;
+        ctx.lineWidth = 3.6 - Math.abs(k) * 0.4;
+        ctx.beginPath();
+        ctx.moveTo(w * (ux - 0.044), yMid - 8);
+        ctx.quadraticCurveTo(w * ux, yMid + 2, w * (ux + 0.044), yMid - 8);
         ctx.stroke();
       }
     });
+
+    // Subtle 14oz denim ankle-stacking creases right above the rolled selvedge cuff (y: 0.87..0.94)
+    for (let k = 0; k < 2; k++) {
+      const sy = h * (0.892 + k * 0.032);
+      ctx.globalAlpha = 0.48;
+      ctx.strokeStyle = foldShadow;
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      for (let sx = 0; sx <= w; sx += 64) {
+        ctx.lineTo(sx, sy + Math.sin(sx * 0.025 + k * 1.4) * 4);
+      }
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.44;
+      ctx.strokeStyle = whiskerColor;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(0, sy - 4);
+      for (let sx = 0; sx <= w; sx += 64) {
+        ctx.lineTo(sx, sy - 4 + Math.sin(sx * 0.025 + k * 1.4) * 4);
+      }
+      ctx.stroke();
+    }
     ctx.restore();
 
     // Crisp lateral outseam train-track roping shadow & felled double stitching (u = 0.25, 0.75)
     [0.25, 0.75].forEach((ux) => {
       const sx = w * ux;
       // Subtle pressed-open selvedge train-track fade ridges along outer leg seam
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
-      ctx.fillRect(sx - 1.2, wbBotY, 2.4, h - wbBotY);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+      ctx.fillRect(sx - 1.4, wbBotY, 2.8, h - wbBotY);
       ctx.fillStyle = whiskerColor;
-      ctx.fillRect(sx - 5.5, wbBotY, 2.4, h - wbBotY);
-      ctx.fillRect(sx + 3.1, wbBotY, 2.4, h - wbBotY);
+      ctx.fillRect(sx - 6.0, wbBotY, 2.6, h - wbBotY);
+      ctx.fillRect(sx + 3.4, wbBotY, 2.6, h - wbBotY);
 
       ctx.strokeStyle = stitchColor;
-      ctx.setLineDash([7, 5]);
-      ctx.lineWidth = 1.7;
+      ctx.setLineDash([7, 4.5]);
+      ctx.lineWidth = 1.85;
       ctx.beginPath();
-      ctx.moveTo(sx - 4, wbBotY);
-      ctx.lineTo(sx - 4, h);
-      ctx.moveTo(sx + 4, wbBotY);
-      ctx.lineTo(sx + 4, h);
+      ctx.moveTo(sx - 4.2, wbBotY);
+      ctx.lineTo(sx - 4.2, h);
+      ctx.moveTo(sx + 4.2, wbBotY);
+      ctx.lineTo(sx + 4.2, h);
       ctx.stroke();
     });
     ctx.setLineDash([]);
 
     // Waistband bottom seam depth shadow
-    const wbShadow = ctx.createLinearGradient(0, wbBotY - 1, 0, wbBotY + 10);
-    wbShadow.addColorStop(0, 'rgba(0, 0, 0, 0.30)');
+    const wbShadow = ctx.createLinearGradient(0, wbBotY - 1, 0, wbBotY + 12);
+    wbShadow.addColorStop(0, 'rgba(0, 0, 0, 0.38)');
     wbShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = wbShadow;
-    ctx.fillRect(0, wbBotY - 1, w, 11);
+    ctx.fillRect(0, wbBotY - 1, w, 13);
 
     // Waistband top & bottom chain stitching
     ctx.strokeStyle = pocketStitch;
-    ctx.setLineDash([8, 5]);
-    ctx.lineWidth = 2.0;
+    ctx.setLineDash([8, 4.5]);
+    ctx.lineWidth = 2.1;
     [trouserTopY + 5, wbBotY - 3].forEach((sy) => {
       ctx.beginPath();
       ctx.moveTo(0, sy);
@@ -1890,26 +2356,26 @@ export class AvatarTextureSet {
       ctx.stroke();
     });
 
-    // Subtle dark bar-tacks where the 5 3D belt loops anchor onto the waistband
+    // Subtle bar-tacks where the 5 3D belt loops anchor onto the waistband
     ctx.setLineDash([]);
     ctx.fillStyle = pocketStitch;
     [0.0, 0.24, 0.43, 0.57, 0.76, 1.0].forEach((uLoop) => {
       const lx = w * uLoop;
-      ctx.fillRect(lx - 7, trouserTopY + 3, 14, 2.4);
-      ctx.fillRect(lx - 7, wbBotY - 2, 14, 2.4);
+      ctx.fillRect(lx - 7, trouserTopY + 3, 14, 2.5);
+      ctx.fillRect(lx - 7, wbBotY - 2, 14, 2.5);
     });
 
     // Center-front fly placket crease + authentic J-stitch + bar-tack
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.36)';
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.44)';
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
     ctx.moveTo(w * 0.5, wbBotY);
     ctx.lineTo(w * 0.5, h * 0.316);
     ctx.stroke();
 
     ctx.strokeStyle = pocketStitch;
-    ctx.setLineDash([6, 4]);
-    ctx.lineWidth = 2.0;
+    ctx.setLineDash([6, 3.8]);
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
     ctx.moveTo(w * 0.522, wbBotY + 2);
     ctx.lineTo(w * 0.522, h * 0.296);
@@ -1917,7 +2383,7 @@ export class AvatarTextureSet {
     ctx.stroke();
     // Fly bottom reinforcement bar-tack
     ctx.setLineDash([]);
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.moveTo(w * 0.494, h * 0.314);
     ctx.lineTo(w * 0.508, h * 0.314);
@@ -1929,16 +2395,16 @@ export class AvatarTextureSet {
       const endU = side < 0 ? 0.398 : 0.602;
       const ctrlU = side < 0 ? 0.355 : 0.645;
       ctx.setLineDash([]);
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.34)';
-      ctx.lineWidth = 3.0;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.42)';
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
       ctx.moveTo(w * startU, h * 0.278);
       ctx.quadraticCurveTo(w * ctrlU, h * 0.274, w * endU, wbBotY + 2);
       ctx.stroke();
 
       ctx.strokeStyle = pocketStitch;
-      ctx.setLineDash([6, 4]);
-      ctx.lineWidth = 1.9;
+      ctx.setLineDash([6, 3.8]);
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
       ctx.moveTo(w * startU, h * 0.283);
       ctx.quadraticCurveTo(w * ctrlU, h * 0.279, w * (endU - side * 0.006), wbBotY + 4);
@@ -1947,17 +2413,27 @@ export class AvatarTextureSet {
 
     // Right hip watch/coin pocket with crisp top seam shadow & double stitch
     ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
-    ctx.fillRect(w * 0.304, wbBotY + 9, w * 0.052, 3);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.30)';
+    ctx.fillRect(w * 0.304, wbBotY + 9, w * 0.052, 3.2);
     ctx.strokeStyle = pocketStitch;
     ctx.setLineDash([5, 3]);
-    ctx.lineWidth = 1.7;
+    ctx.lineWidth = 1.8;
     ctx.strokeRect(w * 0.304, wbBotY + 10, w * 0.052, h * 0.026);
 
-    // Rear V-yoke double chain-stitch seam
+    // Rear V-yoke double chain-stitch seam + seam shadow
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.30)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.238);
+    ctx.lineTo(w * 0.25, h * 0.226);
+    ctx.moveTo(w * 0.75, h * 0.226);
+    ctx.lineTo(w, h * 0.238);
+    ctx.stroke();
+
     ctx.strokeStyle = pocketStitch;
-    ctx.setLineDash([8, 5]);
-    ctx.lineWidth = 1.8;
+    ctx.setLineDash([8, 4.5]);
+    ctx.lineWidth = 1.9;
     [0, 5].forEach((dy) => {
       ctx.beginPath();
       ctx.moveTo(0, h * 0.236 + dy);
@@ -1970,13 +2446,13 @@ export class AvatarTextureSet {
     // Center-back seat riser flat-felled seam (subtle, tight, tailored)
     ctx.save();
     ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
-    ctx.fillRect(0, wbBotY, 1.2, h * 0.085);
-    ctx.fillRect(w - 1.2, wbBotY, 1.2, h * 0.085);
-    ctx.globalAlpha = 0.65;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.fillRect(0, wbBotY, 1.4, h * 0.085);
+    ctx.fillRect(w - 1.4, wbBotY, 1.4, h * 0.085);
+    ctx.globalAlpha = 0.75;
     ctx.strokeStyle = pocketStitch;
-    ctx.setLineDash([4, 3]);
-    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4.5, 3]);
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(2.4, wbBotY);
     ctx.lineTo(2.4, h * 0.312);

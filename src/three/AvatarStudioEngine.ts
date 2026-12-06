@@ -316,7 +316,7 @@ export class AvatarStudioEngine {
     if (prev.shirtStyle !== nextState.shirtStyle) {
       this.textures.redrawShirtTexture(this.state);
     }
-    if (prev.jacketStyle !== nextState.jacketStyle) {
+    if (prev.jacketStyle !== nextState.jacketStyle || prev.jacketOpen !== nextState.jacketOpen) {
       this.textures.redrawJacketTexture(this.state);
     }
     if (prev.pantsStyle !== nextState.pantsStyle) {

@@ -5,7 +5,6 @@ import {
   attachSkinWeights,
   createOrganicLoft,
   mergeSkinnedGeometries,
-  remapUVsToRect,
   type SkinWeightPair,
 } from '../geometryUtils';
 import { computeTorsoWeights, type HumanoidSkeletonResult } from '../skeleton';
@@ -110,6 +109,96 @@ export function evaluateCuffRadialMod(
   return (outseamRidge + organicWave) * wFactor;
 }
 
+/**
+ * Pure parametric evaluator for natural 14oz denim jacket sleeve cloth folds:
+ * - Pronounced inner-elbow (cubital fossa) horizontal-diagonal compression creases
+ * - Subtle outer-elbow rounded cap fullness + diagonal side tension folds
+ * - Realistic forearm stacking break ripples just above the stiff wrist cuff
+ * Biased gently outward so folds catch studio light without clipping the arm skin beneath.
+ */
+export function evaluateSleeveFoldMod(
+  theta: number,
+  elbowProx: number,
+  cuffProx: number,
+  ringPhase: number,
+  side: number,
+  wFactor: number
+): number {
+  const sinT = Math.sin(theta);
+  const cosT = Math.cos(theta);
+  // In sleeve loft coordinates, localZ = -cosT * rz, so cosT < 0 is front/inner elbow (+Z)
+  const innerMask = smoothstep(-0.2, 0.85, -cosT);
+  const outerMask = smoothstep(-0.1, 0.85, cosT);
+
+  const innerElbowCrease =
+    (0.0014 + Math.cos(ringPhase * Math.PI + sinT * 1.35) * 0.0038) * elbowProx * innerMask;
+  const sideElbowTension = Math.sin(theta * 2 + ringPhase * 1.8 * side) * 0.0017 * elbowProx;
+  const outerElbowCap = 0.0016 * elbowProx * outerMask;
+  const cuffStack =
+    (0.0015 + Math.cos(ringPhase * Math.PI * 1.15 + sinT * 1.1) * 0.0022) * cuffProx;
+
+  return (innerElbowCrease + sideElbowTension + outerElbowCap + cuffStack) * wFactor;
+}
+
+/**
+ * Pure parametric evaluator for natural 14oz selvedge jeans leg cloth folds:
+ * - Behind-knee diagonal honeycomb creases (cosA > 0, popliteal fossa)
+ * - Front knee cap drape projection & soft upper/lower drape ripples (cosA < 0)
+ * - Subtle upper-thigh hip whiskers continuing from front fly
+ * - Realistic 14oz denim ankle-stacking ripples right above the rolled cuff
+ * - Subtle pressed-open lateral outseam welt ridge matching evaluateCuffRadialMod
+ * Strictly returns 0 at/below cuffTopYNorm + 0.002 so watertight cuff interlock never shifts.
+ */
+export function evaluatePantsLegFoldMod(
+  alpha: number,
+  yNorm: number,
+  kneeYNorm: number,
+  cuffTopYNorm: number,
+  side: number,
+  wFactor: number
+): number {
+  if (yNorm <= cuffTopYNorm + 0.002) return 0;
+
+  const sinA = Math.sin(alpha);
+  const cosA = Math.cos(alpha);
+  const frontMask = smoothstep(-0.12, 0.88, -cosA);
+  const backMask = smoothstep(-0.12, 0.88, cosA);
+
+  const dyKnee = yNorm - kneeYNorm;
+  const kneeProx = 1 - smoothstep(0.012, 0.09, Math.abs(dyKnee));
+
+  // Behind-knee honeycomb chevron pleats (hachinosu) — crisp sculptural relief catching 3/4 rim light
+  const honeycomb =
+    (0.001 + Math.cos(dyKnee * 104 + Math.abs(sinA) * 2.1) * 0.0042) * kneeProx * backMask;
+
+  // Front knee rounded drape + upper/lower soft fold waves
+  const kneeCap = 0.0021 * Math.exp(-(dyKnee * dyKnee) / 0.0013);
+  const frontDrape = (kneeCap + Math.sin(dyKnee * 74) * 0.0021) * kneeProx * frontMask;
+
+  // Subtle diagonal upper-thigh whiskers continuing down from pelvis fly
+  const hipProx = smoothstep(0.72, 0.77, yNorm) * (1 - smoothstep(0.795, 0.822, yNorm));
+  const whiskers = Math.sin((yNorm - 0.775) * 115 + side * sinA * 2.4) * 0.0015 * hipProx * frontMask;
+
+  // 14oz denim stacking folds right above the rolled selvedge cuff
+  const stackProx =
+    smoothstep(cuffTopYNorm + 0.004, cuffTopYNorm + 0.017, yNorm) *
+    (1 - smoothstep(cuffTopYNorm + 0.056, cuffTopYNorm + 0.088, yNorm));
+  const cuffStack =
+    (0.0011 + Math.sin((yNorm - cuffTopYNorm) * 135 + sinA * 1.2) * 0.0019) * stackProx;
+
+  // Subtle lateral outseam seam welt matching cuff outseam ridge
+  const outseamAlpha = side > 0 ? Math.PI * 1.5 : Math.PI * 0.5;
+  let dAlpha = alpha - outseamAlpha;
+  while (dAlpha > Math.PI) dAlpha -= Math.PI * 2;
+  while (dAlpha < -Math.PI) dAlpha += Math.PI * 2;
+  const outseamRidge =
+    0.0008 *
+    Math.exp(-(dAlpha * dAlpha) / 0.025) *
+    smoothstep(cuffTopYNorm + 0.002, cuffTopYNorm + 0.02, yNorm);
+
+  return (honeycomb + frontDrape + whiskers + cuffStack + outseamRidge) * wFactor;
+}
+
 interface JacketProfileRing {
   y: number;
   rx: number;
@@ -130,14 +219,21 @@ export function buildMergedJacketGeometry(
   const bones = rig.boneDefs;
 
   const jOuterProfile: JacketProfileRing[] = [
-    { y: 0.936, rx: 0.151, rz: 0.099, zOff: -0.0005, rearEase: 0.004, quadEase: 0.0045 },
-    { y: 0.985, rx: 0.151, rz: 0.1, zOff: 0.0004, rearEase: 0.0025, quadEase: 0.0025 },
-    { y: 1.07, rx: 0.153, rz: 0.101, zOff: 0.0012, rearEase: 0.0005, quadEase: 0.0005 },
-    { y: 1.17, rx: 0.163, rz: 0.107, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
-    { y: 1.275, rx: 0.173, rz: 0.11, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
-    { y: 1.322, rx: 0.171, rz: 0.106, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
-    { y: 1.356, rx: 0.158, rz: 0.099, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
-    { y: 1.386, rx: 0.136, rz: 0.088, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
+    // Bottom waistband hem band (y: 0.936..0.968) with stitched waist seam groove at 0.974
+    { y: 0.936, rx: 0.1525, rz: 0.1005, zOff: -0.0005, rearEase: 0.0042, quadEase: 0.0046 },
+    { y: 0.968, rx: 0.1526, rz: 0.1008, zOff: 0.0, rearEase: 0.0032, quadEase: 0.0034 },
+    { y: 0.974, rx: 0.1508, rz: 0.0996, zOff: 0.0002, rearEase: 0.0028, quadEase: 0.0028 },
+    // Waist gather & lower torso drape rings
+    { y: 1.015, rx: 0.1522, rz: 0.1006, zOff: 0.0007, rearEase: 0.0018, quadEase: 0.0018 },
+    { y: 1.07, rx: 0.1538, rz: 0.1014, zOff: 0.0012, rearEase: 0.0007, quadEase: 0.0008 },
+    { y: 1.135, rx: 0.1592, rz: 0.1046, zOff: 0.0017, rearEase: 0.0002, quadEase: 0.0002 },
+    { y: 1.19, rx: 0.165, rz: 0.1078, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
+    { y: 1.258, rx: 0.172, rz: 0.1098, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
+    // Horizontal Type III yoke felled-seam welt at y = 1.305
+    { y: 1.305, rx: 0.1725, rz: 0.1086, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
+    { y: 1.34, rx: 0.165, rz: 0.103, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
+    { y: 1.368, rx: 0.1495, rz: 0.0948, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
+    { y: 1.39, rx: 0.1305, rz: 0.0856, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
     { y: 1.408, rx: 0.082, rz: 0.068, zOff: 0.002, rearEase: 0.0, quadEase: 0.0 },
   ];
   const jProfile: JacketProfileRing[] = [
@@ -199,43 +295,199 @@ export function buildMergedJacketGeometry(
     };
   }
 
-  const jRings = jProfile.map((p) => ({
-    center: new THREE.Vector3(0, p.y * hRatio, p.zOff * wFactor),
-    rx: p.rx * wFactor,
-    rz: p.rz * wFactor,
-    shapeFn: (theta: number, v: number, sinT: number, cosT: number) => {
-      const foldAmp = p.y > 0.99 && p.y < 1.355 ? 0.0016 : 0;
-      const fold = foldAmp > 0 ? Math.sin(theta * 6 + v * 4) * foldAmp : 0;
-      return { rxMul: 1, rzMul: 1, radialAdd: evalJacketRadialAdd(p, sinT, cosT) + fold };
-    },
-  }));
-
   const arcOpts = jacketOpen
     ? { arcStart: Math.PI * 1.18, arcLength: Math.PI * 1.64 }
     : { arcStart: 0, arcLength: Math.PI * 2 };
 
-  const bodyShell = createOrganicLoft(jRings, 44, arcOpts);
+  const jRings = jProfile.map((p, ringIdx) => ({
+    center: new THREE.Vector3(0, p.y * hRatio, p.zOff * wFactor),
+    rx: p.rx * wFactor,
+    rz: p.rz * wFactor,
+    shapeFn: (theta: number, _v: number, sinT: number, cosT: number) => {
+      let extra = 0;
+      if (ringIdx > 0) {
+        // Natural lower-waist & side gather folds right above the waistband (biased outward to prevent inner-shirt clipping)
+        const waistProx =
+          smoothstep(0.972, 1.005, p.y) * (1 - smoothstep(1.11, 1.24, p.y));
+        const sideBackMask = 0.45 + 0.55 * Math.max(sinT * sinT, cosT > 0 ? cosT : 0);
+        const waistFold =
+          waistProx > 0
+            ? (0.001 + Math.sin(theta * 5 + (p.y - 0.97) * 26) * 0.0018 + Math.cos(theta * 9 - p.y * 18) * 0.0007) *
+              waistProx *
+              sideBackMask
+            : 0;
+
+        // Subtle mid-torso cloth undulation
+        const midProx =
+          smoothstep(1.04, 1.12, p.y) * (1 - smoothstep(1.27, 1.355, p.y));
+        const midFold = midProx > 0 ? (0.0005 + Math.sin(theta * 6 + p.y * 14) * 0.0011) * midProx : 0;
+
+        // Raised front button placket edge thickness (2.4mm)
+        let placketBump = 0;
+        if (p.y < 1.398) {
+          if (jacketOpen) {
+            const dLeft = Math.abs(theta - arcOpts.arcStart);
+            const dRight = Math.abs(theta - (arcOpts.arcStart + arcOpts.arcLength));
+            const edgeDist = Math.min(dLeft, dRight);
+            placketBump = 0.0024 * (1 - smoothstep(0.05, 0.14, edgeDist));
+          } else {
+            let dFront = theta - Math.PI;
+            while (dFront > Math.PI) dFront -= Math.PI * 2;
+            while (dFront < -Math.PI) dFront += Math.PI * 2;
+            placketBump = 0.0024 * (1 - smoothstep(0.04, 0.12, Math.abs(dFront)));
+          }
+        }
+
+        // Subtle yoke felled-seam welt at y = 1.305
+        const yokeRidge = 0.0011 * Math.exp(-Math.pow((p.y - 1.305) / 0.012, 2));
+
+        extra = (waistFold + midFold + placketBump + yokeRidge) * wFactor;
+      }
+      return { rxMul: 1, rzMul: 1, radialAdd: evalJacketRadialAdd(p, sinT, cosT) + extra };
+    },
+  }));
+
+  const bodyShell = createOrganicLoft(jRings, 48, arcOpts);
+  // Map bodyShell UVs cleanly into Zone A (u: 0..0.58) with exact height-proportional v so yoke & waistband stitches align 1:1
+  const bodyUv = bodyShell.attributes.uv;
+  const bodyStride = 49;
+  for (let r = 0; r < jProfile.length; r++) {
+    const vMapped =
+      r === 0 ? 0.004 : clamp((jProfile[r].y - 0.934) / (1.41 - 0.934), 0.006, 0.994);
+    for (let s = 0; s <= 48; s++) {
+      const vi = r * bodyStride + s;
+      bodyUv.setXY(vi, (s / 48) * 0.58, vMapped);
+    }
+  }
+  bodyUv.needsUpdate = true;
   attachSkinWeights(bodyShell, (x, y, z) => computeTorsoWeights(x, y, z, hRatio, wFactor));
   parts.push(bodyShell);
 
-  const collarProfile = [
-    { y: 1.404, rx: 0.082, rz: 0.068 },
-    { y: 1.428, rx: 0.068, rz: 0.058 },
-    { y: 1.429, rx: 0.075, rz: 0.063 },
-    { y: 1.404, rx: 0.086, rz: 0.073 },
-    { y: 1.392, rx: 0.088, rz: 0.075 },
-  ];
-  const collarRings = collarProfile.map((p) => ({
-    center: new THREE.Vector3(0, p.y * hRatio, 0.002),
-    rx: p.rx * wFactor,
-    rz: p.rz * wFactor,
-  }));
-  const jacketCollarGeo = createOrganicLoft(collarRings, 44, arcOpts);
-  remapUVsToRect(jacketCollarGeo, 0.02, 0.17, 0.26, 0.72);
-  attachSkinWeights(jacketCollarGeo, () => [
-    [BONE_IDX.Spine2, 0.72],
-    [BONE_IDX.Neck, 0.28],
-  ]);
+  // Sculpted 3D Folded Type III Trucker Spread Collar (inner neck stand + rolled crest + flared outer leaf + front collar tips + solid underside return)
+  const collarSegs = 48;
+  const collarRingCount = 9;
+  const colPos: number[] = [];
+  const colUvs: number[] = [];
+  const colIdx: number[] = [];
+
+  // Precomputed cross-section UV v values inside Zone C1 (v: 0.52..0.98)
+  // Ring 3 (rolled crest) -> v = 0.745 (canvasY = 0.255); Ring 6 (outer stitched edge) -> v = 0.888 (canvasY = 0.112)
+  const collarRingV = [0.52, 0.60, 0.68, 0.745, 0.80, 0.845, 0.888, 0.925, 0.975];
+
+  for (let r = 0; r < collarRingCount; r++) {
+    const vTex = collarRingV[r];
+    for (let s = 0; s <= collarSegs; s++) {
+      const frac = s / collarSegs;
+      const theta = arcOpts.arcStart + frac * arcOpts.arcLength;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+
+      const frontMask = smoothstep(-0.18, 0.92, -cosT);
+      const sideMask = sinT * sinT;
+      // Front spread-collar pointed tips near open edges (or flanking center front when closed)
+      const tipDist = jacketOpen
+        ? Math.min(frac, 1 - frac)
+        : Math.abs(frac - 0.5);
+      const tipProx = Math.pow(Math.max(0, 1 - tipDist / (jacketOpen ? 0.19 : 0.13)), 1.3);
+
+      let yNorm = 1.404;
+      let rx = 0.082;
+      let rz = 0.068;
+      let drapeLift = 0;
+
+      if (r === 0) {
+        // Inner neckline base seam
+        yNorm = 1.403;
+        rx = 0.08;
+        rz = 0.067;
+      } else if (r === 1) {
+        // Lower inner collar stand
+        yNorm = 1.422 - 0.01 * frontMask;
+        rx = 0.071;
+        rz = 0.06;
+      } else if (r === 2) {
+        // Upper inner collar stand
+        yNorm = 1.438 - 0.016 * frontMask;
+        rx = 0.068;
+        rz = 0.058;
+      } else if (r === 3) {
+        // Rolled denim fold crest
+        yNorm = 1.442 - 0.017 * frontMask;
+        rx = 0.074 + 0.004 * sideMask;
+        rz = 0.063;
+      } else if (r === 4) {
+        // Outer collar fold shoulder
+        yNorm = 1.435 - 0.018 * frontMask;
+        rx = 0.084 + 0.007 * sideMask;
+        rz = 0.069;
+      } else if (r === 5) {
+        // Mid outer collar leaf sweeping clearly outward over shoulders & clavicles
+        yNorm = 1.414 - 0.02 * frontMask - 0.009 * tipProx;
+        rx = 0.101 + 0.011 * sideMask + 0.008 * tipProx;
+        rz = 0.0735 + 0.01 * frontMask + 0.004 * tipProx;
+        drapeLift = 0.0056;
+      } else if (r === 6) {
+        // Outer spread-collar hem edge (perimeter topstitched lip + distinct pointed front collar tips)
+        yNorm = 1.394 - 0.02 * frontMask - 0.023 * tipProx;
+        rx = 0.112 + 0.013 * sideMask + 0.012 * tipProx;
+        rz = 0.076 + 0.015 * frontMask + 0.007 * tipProx;
+        drapeLift = 0.0068;
+      } else if (r === 7) {
+        // Rounded 14oz denim edge thickness bevel
+        yNorm = 1.392 - 0.02 * frontMask - 0.023 * tipProx;
+        rx = 0.11 + 0.012 * sideMask + 0.011 * tipProx;
+        rz = 0.0745 + 0.014 * frontMask + 0.006 * tipProx;
+        drapeLift = 0.0052;
+      } else {
+        // Underside return tuck so folded collar leaf looks solid 3D from below
+        yNorm = 1.403 - 0.016 * frontMask - 0.012 * tipProx;
+        rx = 0.095 + 0.006 * sideMask;
+        rz = 0.07 + 0.007 * frontMask;
+        drapeLift = 0.0024;
+      }
+
+      // Guarantee outer collar leaf drapes cleanly OVER the jacket shoulder/yoke without clipping
+      // while keeping back rz <= 0.0775 so it stays tucked cleanly beneath the long hair canopy
+      if (drapeLift > 0) {
+        const bodyP = sampleProfileAtY(jOuterProfile, yNorm);
+        const bodyRad = evalJacketRadialAdd(bodyP, sinT, cosT) / Math.max(wFactor, 1e-4);
+        rx = Math.max(rx, bodyP.rx + bodyRad + drapeLift);
+        const backCapRz = cosT > 0.35 ? 0.0775 : 0.115;
+        rz = Math.min(backCapRz, Math.max(rz, bodyP.rz + bodyRad + drapeLift));
+      }
+
+      const px = -sinT * rx * wFactor;
+      const py = yNorm * hRatio;
+      const pz = 0.002 * wFactor - cosT * rz * wFactor;
+      colPos.push(px, py, pz);
+      colUvs.push(0.86 + frac * 0.13, vTex);
+    }
+  }
+
+  const colStride = collarSegs + 1;
+  for (let r = 0; r < collarRingCount - 1; r++) {
+    for (let s = 0; s < collarSegs; s++) {
+      const a = r * colStride + s;
+      const b = a + 1;
+      const c = (r + 1) * colStride + s;
+      const d = c + 1;
+      // Outward-facing normals across the rolled top crest & folded-down outer spread collar leaf
+      colIdx.push(a, d, b, a, c, d);
+    }
+  }
+
+  const jacketCollarGeo = new THREE.BufferGeometry();
+  jacketCollarGeo.setAttribute('position', new THREE.Float32BufferAttribute(colPos, 3));
+  jacketCollarGeo.setAttribute('uv', new THREE.Float32BufferAttribute(colUvs, 2));
+  jacketCollarGeo.setIndex(colIdx);
+  jacketCollarGeo.computeVertexNormals();
+  attachSkinWeights(jacketCollarGeo, (_x, y) => {
+    const tNeck = smoothstep(1.395 * hRatio, 1.442 * hRatio, y);
+    return [
+      [BONE_IDX.Spine2, 0.82 - 0.22 * tNeck],
+      [BONE_IDX.Neck, 0.18 + 0.22 * tNeck],
+    ];
+  });
   parts.push(jacketCollarGeo);
 
   function buildCurvedJacketPatch(
@@ -246,7 +498,8 @@ export function buildMergedJacketGeometry(
     maxOut: number,
     edgeOut: number,
     segU = 6,
-    segV = 4
+    segV = 4,
+    centerBottomDip = 0
   ): THREE.BufferGeometry {
     const pos: number[] = [];
     const uvs: number[] = [];
@@ -254,17 +507,19 @@ export function buildMergedJacketGeometry(
     const stride = segU + 1;
     for (let iv = 0; iv <= segV; iv++) {
       const tv = iv / segV;
-      const yNorm = yMin + (yMax - yMin) * tv;
       const edgeV = Math.min(tv, 1 - tv);
       for (let iu = 0; iu <= segU; iu++) {
         const tu = iu / segU;
         const theta = thetaCenter + (tu * 2 - 1) * halfTheta;
+        const vPoint = centerBottomDip * (1 - Math.abs(tu * 2 - 1)) * (1 - tv);
+        const yNorm = yMin - vPoint + (yMax - yMin + vPoint) * tv;
         const edgeU = Math.min(tu, 1 - tu);
         const insetMask = smoothstep(0.0, 0.18, Math.min(edgeU, edgeV));
         const off = edgeOut + (maxOut - edgeOut) * insetMask;
         const sp = surfacePoint(yNorm, theta, off);
         pos.push(sp.pos.x, sp.pos.y, sp.pos.z);
-        uvs.push(0.02 + tu * 0.15, 0.28 + tv * 0.34);
+        // Map cleanly into Zone C2 (u: 0.862..0.988, v: 0.024..0.476) with perimeter double-needle stitching
+        uvs.push(0.862 + tu * 0.126, 0.024 + tv * 0.452);
       }
     }
     for (let iv = 0; iv < segV; iv++) {
@@ -286,15 +541,16 @@ export function buildMergedJacketGeometry(
 
   [-1, 1].forEach((side) => {
     const pocketTheta = Math.PI + side * (jacketOpen ? 0.8 : 0.44);
-    const pocket = buildCurvedJacketPatch(1.226, 1.288, pocketTheta, 0.175, 0.0068, 0.0018, 6, 4);
+    const pocket = buildCurvedJacketPatch(1.224, 1.288, pocketTheta, 0.175, 0.0074, 0.002, 6, 4);
     attachSkinWeights(pocket, (x, y, z) => computeTorsoWeights(x, y, z, hRatio, wFactor));
     parts.push(pocket);
 
-    const flap = buildCurvedJacketPatch(1.274, 1.296, pocketTheta, 0.188, 0.0092, 0.0032, 6, 3);
+    // Authentic Type III pointed chest pocket flap (subtle V-point dip at bottom center)
+    const flap = buildCurvedJacketPatch(1.274, 1.298, pocketTheta, 0.19, 0.0102, 0.0034, 8, 3, 0.0075);
     attachSkinWeights(flap, (x, y, z) => computeTorsoWeights(x, y, z, hRatio, wFactor));
     parts.push(flap);
 
-    const pBtnSurf = surfacePoint(1.284, pocketTheta, 0.0104);
+    const pBtnSurf = surfacePoint(1.282, pocketTheta, 0.0112);
     const pBtn = new THREE.CylinderGeometry(0.005, 0.005, 0.0035, 10);
     pBtn.rotateX(Math.PI / 2);
     pBtn.rotateY(pBtnSurf.rotY);
@@ -303,12 +559,12 @@ export function buildMergedJacketGeometry(
     hardwareParts.push(pBtn);
 
     const tabTheta = side * 0.96;
-    const tab = buildCurvedJacketPatch(0.956, 0.976, tabTheta, 0.175, 0.0055, 0.0014, 6, 2);
+    const tab = buildCurvedJacketPatch(0.954, 0.976, tabTheta, 0.175, 0.006, 0.0016, 6, 2);
     attachSkinWeights(tab, (x, y, z) => computeTorsoWeights(x, y, z, hRatio, wFactor));
     parts.push(tab);
 
     [-0.08, 0.08].forEach((dTheta) => {
-      const bSurf = surfacePoint(0.966, tabTheta + dTheta, 0.0066);
+      const bSurf = surfacePoint(0.965, tabTheta + dTheta, 0.007);
       const bBtn = new THREE.CylinderGeometry(0.0046, 0.0046, 0.0032, 8);
       bBtn.rotateX(Math.PI / 2);
       bBtn.rotateY(bSurf.rotY);
@@ -359,7 +615,9 @@ export function buildMergedJacketGeometry(
       rx: number;
       rz: number;
       d: THREE.Vector3;
-      crease: number;
+      elbowProx: number;
+      cuffProx: number;
+      vTex: number;
       w: SkinWeightPair[] | null;
     }> = [
       {
@@ -367,7 +625,9 @@ export function buildMergedJacketGeometry(
         rx: 0.044 * wFactor,
         rz: 0.052 * wFactor,
         d: new THREE.Vector3(side * 0.92, -0.39, 0).normalize(),
-        crease: 0,
+        elbowProx: 0,
+        cuffProx: 0,
+        vTex: 0.02,
         w: [
           [BONE_IDX.Spine2, 0.68],
           [armBones.sh, 0.32],
@@ -378,7 +638,9 @@ export function buildMergedJacketGeometry(
         rx: 0.049 * wFactor,
         rz: 0.055 * wFactor,
         d: new THREE.Vector3(side * 0.82, -0.57, 0).normalize(),
-        crease: 0,
+        elbowProx: 0,
+        cuffProx: 0,
+        vTex: 0.07,
         w: [
           [BONE_IDX.Spine2, 0.3],
           [armBones.sh, 0.46],
@@ -390,7 +652,9 @@ export function buildMergedJacketGeometry(
         rx: 0.051 * wFactor,
         rz: 0.053 * wFactor,
         d: new THREE.Vector3(side * 0.7, -0.71, 0).normalize(),
-        crease: 0,
+        elbowProx: 0,
+        cuffProx: 0,
+        vTex: 0.12,
         w: [
           [BONE_IDX.Spine2, 0.08],
           [armBones.sh, 0.34],
@@ -402,74 +666,135 @@ export function buildMergedJacketGeometry(
         rx: 0.052 * wFactor,
         rz: 0.051 * wFactor,
         d: new THREE.Vector3(side * 0.58, -0.81, 0).normalize(),
-        crease: 0,
+        elbowProx: 0,
+        cuffProx: 0,
+        vTex: 0.17,
         w: [
           [armBones.sh, 0.15],
           [armBones.arm, 0.85],
         ],
       },
       {
-        p: pSh.clone().lerp(pEl, 0.24),
+        p: pSh.clone().lerp(pEl, 0.26),
         rx: 0.052 * wFactor,
         rz: 0.049 * wFactor,
         d: dirUp,
-        crease: 0.001,
+        elbowProx: 0.14,
+        cuffProx: 0,
+        vTex: 0.25,
         w: null,
       },
       {
-        p: pSh.clone().lerp(pEl, 0.5),
+        p: pSh.clone().lerp(pEl, 0.52),
         rx: 0.05 * wFactor,
         rz: 0.047 * wFactor,
         d: dirUp,
-        crease: 0.002,
+        elbowProx: 0.28,
+        cuffProx: 0,
+        vTex: 0.35,
+        w: null,
+      },
+      // Denser anatomical elbow crease rings (upper approach -> cubital fold core -> lower exit)
+      {
+        p: pSh.clone().lerp(pEl, 0.72),
+        rx: 0.0492 * wFactor,
+        rz: 0.0462 * wFactor,
+        d: dirUp,
+        elbowProx: 0.62,
+        cuffProx: 0,
+        vTex: 0.43,
         w: null,
       },
       {
-        p: pSh.clone().lerp(pEl, 0.74),
-        rx: 0.049 * wFactor,
-        rz: 0.046 * wFactor,
+        p: pSh.clone().lerp(pEl, 0.87),
+        rx: 0.0488 * wFactor,
+        rz: 0.0458 * wFactor,
         d: dirUp,
-        crease: 0.003,
+        elbowProx: 0.9,
+        cuffProx: 0,
+        vTex: 0.49,
         w: null,
       },
       {
         p: pEl,
-        rx: 0.048 * wFactor,
-        rz: 0.045 * wFactor,
+        rx: 0.0484 * wFactor,
+        rz: 0.0454 * wFactor,
         d: dirUp.clone().add(dirLow).normalize(),
-        crease: 0.0035,
+        elbowProx: 1.0,
+        cuffProx: 0,
+        vTex: 0.545,
         w: null,
       },
       {
-        p: pEl.clone().lerp(pWr, 0.35),
-        rx: 0.045 * wFactor,
-        rz: 0.042 * wFactor,
+        p: pEl.clone().lerp(pWr, 0.12),
+        rx: 0.0472 * wFactor,
+        rz: 0.0442 * wFactor,
         d: dirLow,
-        crease: 0.003,
+        elbowProx: 0.86,
+        cuffProx: 0,
+        vTex: 0.59,
         w: null,
       },
       {
-        p: pEl.clone().lerp(pWr, 0.75),
-        rx: 0.04 * wFactor,
-        rz: 0.038 * wFactor,
+        p: pEl.clone().lerp(pWr, 0.26),
+        rx: 0.0458 * wFactor,
+        rz: 0.0428 * wFactor,
         d: dirLow,
-        crease: 0.002,
+        elbowProx: 0.52,
+        cuffProx: 0,
+        vTex: 0.64,
         w: null,
       },
       {
-        p: pEl.clone().lerp(pWr, 0.87),
-        rx: 0.041 * wFactor,
+        p: pEl.clone().lerp(pWr, 0.48),
+        rx: 0.0434 * wFactor,
+        rz: 0.0408 * wFactor,
+        d: dirLow,
+        elbowProx: 0.18,
+        cuffProx: 0.25,
+        vTex: 0.72,
+        w: null,
+      },
+      // Forearm 14oz denim stacking ripples just above the stiff wrist cuff
+      {
+        p: pEl.clone().lerp(pWr, 0.68),
+        rx: 0.0414 * wFactor,
+        rz: 0.0392 * wFactor,
+        d: dirLow,
+        elbowProx: 0,
+        cuffProx: 0.85,
+        vTex: 0.79,
+        w: null,
+      },
+      {
+        p: pEl.clone().lerp(pWr, 0.82),
+        rx: 0.0412 * wFactor,
         rz: 0.039 * wFactor,
         d: dirLow,
-        crease: 0,
+        elbowProx: 0,
+        cuffProx: 0.92,
+        vTex: 0.84,
+        w: null,
+      },
+      // Tailored stiff wrist cuff band (aligned 1:1 with Zone B cuff seam at vTex = 0.865..0.968)
+      {
+        p: pEl.clone().lerp(pWr, 0.87),
+        rx: 0.0422 * wFactor,
+        rz: 0.0402 * wFactor,
+        d: dirLow,
+        elbowProx: 0,
+        cuffProx: 0,
+        vTex: 0.865,
         w: null,
       },
       {
         p: pEl.clone().lerp(pWr, 0.97),
-        rx: 0.039 * wFactor,
-        rz: 0.037 * wFactor,
+        rx: 0.0406 * wFactor,
+        rz: 0.0386 * wFactor,
         d: dirLow,
-        crease: 0,
+        elbowProx: 0,
+        cuffProx: 0,
+        vTex: 0.968,
         w: null,
       },
       {
@@ -477,12 +802,14 @@ export function buildMergedJacketGeometry(
         rx: 0.024 * wFactor,
         rz: 0.028 * wFactor,
         d: dirLow,
-        crease: 0,
+        elbowProx: 0,
+        cuffProx: 0,
+        vTex: 0.988,
         w: null,
       },
     ];
 
-    const radialSegs = 24;
+    const radialSegs = 28;
     const slRings = sleevePts.map((sp, idx) => {
       const rAxis = new THREE.Vector3().crossVectors(fwdVec, sp.d).normalize();
       return {
@@ -494,14 +821,28 @@ export function buildMergedJacketGeometry(
         shapeFn: (theta: number) => ({
           rxMul: 1,
           rzMul: 1,
-          radialAdd: Math.sin(theta * 3 + idx * 1.4) * sp.crease,
+          radialAdd: evaluateSleeveFoldMod(theta, sp.elbowProx, sp.cuffProx, idx, side, wFactor),
         }),
       };
     });
 
     const slGeo = createOrganicLoft(slRings, radialSegs, { capBottom: true });
+    // Remap sleeve UVs cleanly into Zone B (u: 0.60..0.84) with exact ring vTex alignment
+    const slUv = slGeo.attributes.uv;
     const vertsPerRing = radialSegs + 1;
     const totalRingVerts = sleevePts.length * vertsPerRing;
+    for (let r = 0; r < sleevePts.length; r++) {
+      const vt = sleevePts[r].vTex;
+      for (let s = 0; s <= radialSegs; s++) {
+        const vi = r * vertsPerRing + s;
+        slUv.setXY(vi, 0.6 + (s / radialSegs) * 0.24, vt);
+      }
+    }
+    if (slUv.count > totalRingVerts) {
+      slUv.setXY(totalRingVerts, 0.72, 0.02);
+    }
+    slUv.needsUpdate = true;
+
     attachSkinWeights(slGeo, (x, y, z, vertIdx) => {
       const rIdx = vertIdx < totalRingVerts ? Math.floor(vertIdx / vertsPerRing) : 0;
       const explicitW = sleevePts[clamp(rIdx, 0, sleevePts.length - 1)].w;
@@ -618,8 +959,21 @@ export function buildMergedPantsGeometry(
     const frontF = cosT < 0 ? cosT * cosT : 0;
     const sin2T = 2 * sinT * cosT;
     const cleftDip = -0.0024 * Math.exp(-(sinT * sinT) / 0.05) * rearF * level.cleft;
+    // Subtle 3D front hip whiskering (hige) radiating outward from the front fly (y: 0.85..0.928)
+    const whiskerProx =
+      smoothstep(0.848, 0.875, level.y) * (1 - smoothstep(0.916, 0.936, level.y));
+    const hipWhisker =
+      whiskerProx > 0 && cosT < -0.15
+        ? (0.0005 + Math.sin((level.y - 0.89) * 140 - Math.abs(sinT) * 3.1) * 0.0014) *
+          whiskerProx *
+          frontF
+        : 0;
     const radAdd =
-      (level.glute * rearF - level.frontFlat * frontF + level.quadFill * sin2T * sin2T + cleftDip) *
+      (level.glute * rearF -
+        level.frontFlat * frontF +
+        level.quadFill * sin2T * sin2T +
+        cleftDip +
+        hipWhisker) *
       wFactor;
     const wx = -sinT * (level.rx * wFactor + radAdd);
     const wz = level.zOff * wFactor - cosT * (level.rz * wFactor + radAdd);
@@ -898,29 +1252,33 @@ export function buildMergedPantsGeometry(
     const cuff = getPantsCuffMetrics(pAnkle.y, hRatio, wFactor);
     const { cuffTopY, cuffBotY, legBottomInsideY, cuffRings: cuffSpecs } = cuff;
 
-    // Tailored slim-straight Japanese selvedge leg silhouette that descends DEEP inside
-    // the rolled cuff and turns smoothly back upward as an inner lining sleeve so ZERO
-    // see-through gap can ever expose the sock at any level, top-down, or low-angle view.
+    // Tailored slim-straight Japanese selvedge leg silhouette with denser rings around the knee
+    // (front drape + behind-knee honeycombs) and lower-leg cuff stacking ripples, descending DEEP
+    // inside the rolled cuff so ZERO see-through gap can ever expose the sock.
     const legDefs = [
-      { y: 0.798 * hRatio, x: side * 0.075 * wFactor, z: 0.0, rx: 0.068, rz: 0.07, crease: 0.0007, vOv: null as number | null },
-      { y: 0.756 * hRatio, x: side * 0.079 * wFactor, z: 0.001, rx: 0.0665, rz: 0.0685, crease: 0.0014, vOv: null },
-      { y: pHip.y * 0.55 + pKnee.y * 0.45, x: pHip.x * 0.55 + pKnee.x * 0.45, z: 0.003, rx: 0.0615, rz: 0.0635, crease: 0.002, vOv: null },
-      { y: pKnee.y + 0.055 * hRatio, x: pKnee.x, z: 0.006, rx: 0.0558, rz: 0.0578, crease: 0.0025, vOv: null },
-      { y: pKnee.y, x: pKnee.x, z: 0.0075, rx: 0.0542, rz: 0.0568, crease: 0.003, vOv: null },
-      { y: pKnee.y - 0.055 * hRatio, x: pKnee.x, z: 0.004, rx: 0.053, rz: 0.055, crease: 0.0024, vOv: null },
-      { y: pKnee.y * 0.5 + pAnkle.y * 0.5, x: pAnkle.x, z: -0.001, rx: 0.0512, rz: 0.0538, crease: 0.0019, vOv: null },
-      { y: cuffTopY + 0.052 * hRatio, x: pAnkle.x, z: -0.004, rx: 0.0498, rz: 0.0518, crease: 0.0016, vOv: null },
-      // Subtle realistic 14oz denim stacking/break ripple right above the rolled cuff
-      { y: cuffTopY + 0.015 * hRatio, x: pAnkle.x, z: -0.0048, rx: 0.0494, rz: 0.0516, crease: 0.0013, vOv: null },
+      { y: 0.798 * hRatio, x: side * 0.075 * wFactor, z: 0.0, rx: 0.068, rz: 0.07, vOv: null as number | null },
+      { y: 0.756 * hRatio, x: side * 0.079 * wFactor, z: 0.001, rx: 0.0665, rz: 0.0685, vOv: null },
+      { y: pHip.y * 0.55 + pKnee.y * 0.45, x: pHip.x * 0.55 + pKnee.x * 0.45, z: 0.003, rx: 0.0615, rz: 0.0635, vOv: null },
+      // Denser anatomical knee rings for crisp 3D front knee drape & behind-knee honeycombs
+      { y: pKnee.y + 0.072 * hRatio, x: pKnee.x, z: 0.0052, rx: 0.0566, rz: 0.0586, vOv: null },
+      { y: pKnee.y + 0.034 * hRatio, x: pKnee.x, z: 0.0066, rx: 0.0552, rz: 0.0574, vOv: null },
+      { y: pKnee.y, x: pKnee.x, z: 0.0076, rx: 0.0544, rz: 0.057, vOv: null },
+      { y: pKnee.y - 0.034 * hRatio, x: pKnee.x, z: 0.0054, rx: 0.0536, rz: 0.0558, vOv: null },
+      { y: pKnee.y - 0.07 * hRatio, x: pKnee.x, z: 0.0034, rx: 0.0528, rz: 0.0548, vOv: null },
+      { y: pKnee.y * 0.5 + pAnkle.y * 0.5, x: pAnkle.x, z: -0.001, rx: 0.0512, rz: 0.0538, vOv: null },
+      // Realistic 14oz denim lower-leg stacking/break ripples right above the rolled cuff
+      { y: cuffTopY + 0.07 * hRatio, x: pAnkle.x, z: -0.0036, rx: 0.0502, rz: 0.0522, vOv: null },
+      { y: cuffTopY + 0.04 * hRatio, x: pAnkle.x, z: -0.0044, rx: 0.0498, rz: 0.052, vOv: null },
+      { y: cuffTopY + 0.017 * hRatio, x: pAnkle.x, z: -0.0048, rx: 0.0494, rz: 0.0516, vOv: null },
       // Right at the top lip of the cuff (outer radius 0.0484 > cuff inner tuck 0.0470)
-      { y: cuffTopY + 0.001 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0484, rz: 0.0504, crease: 0.0004, vOv: 0.024 },
+      { y: cuffTopY + 0.001 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0484, rz: 0.0504, vOv: 0.024 },
       // Continues straight down INSIDE the rolled cuff (watertight overlap — zero slit!)
-      { y: cuffTopY - 0.011 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0476, rz: 0.0496, crease: 0.0, vOv: 0.015 },
-      { y: cuffBotY + 0.006 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0468, rz: 0.0488, crease: 0.0, vOv: 0.01 },
-      { y: legBottomInsideY, x: pAnkle.x, z: -0.005, rx: 0.0444, rz: 0.0464, crease: 0.0, vOv: 0.008 },
+      { y: cuffTopY - 0.011 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0476, rz: 0.0496, vOv: 0.015 },
+      { y: cuffBotY + 0.006 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0468, rz: 0.0488, vOv: 0.01 },
+      { y: legBottomInsideY, x: pAnkle.x, z: -0.005, rx: 0.0444, rz: 0.0464, vOv: 0.008 },
       // Turns smoothly upward inside the leg opening as dark interior denim lining (outside sock rx=0.0375)
-      { y: cuffBotY + 0.004 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0432, rz: 0.0452, crease: 0.0, vOv: 0.008 },
-      { y: cuffTopY + 0.024 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.04, rz: 0.0422, crease: 0.0, vOv: 0.008 },
+      { y: cuffBotY + 0.004 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.0432, rz: 0.0452, vOv: 0.008 },
+      { y: cuffTopY + 0.024 * hRatio, x: pAnkle.x, z: -0.005, rx: 0.04, rz: 0.0422, vOv: 0.008 },
     ];
 
     const legRingSlots: number[][] = [];
@@ -991,14 +1349,19 @@ export function buildMergedPantsGeometry(
       slotDefs.push({ a: 0.72 * Math.PI, u: 24 / FULL_SEGS });
     }
 
-    legDefs.forEach((ld, jIdx) => {
-      const vCoord = ld.vOv !== null ? ld.vOv : yNormToPantsV(ld.y / hRatio);
+    const kneeYNorm = pKnee.y / hRatio;
+    legDefs.forEach((ld) => {
+      const yNorm = ld.y / hRatio;
+      const vCoord = ld.vOv !== null ? ld.vOv : yNormToPantsV(yNorm);
       const rx = ld.rx * wFactor;
       const rz = ld.rz * wFactor;
       const row: number[] = [];
       for (let i = 0; i < slotDefs.length; i++) {
         const sd = slotDefs[i];
-        const cAdd = ld.crease > 0 ? Math.sin(sd.a * 3 + (jIdx + 1) * 1.7) * ld.crease : 0;
+        const cAdd =
+          ld.vOv === null
+            ? evaluatePantsLegFoldMod(sd.a, yNorm, kneeYNorm, cuffTopYNorm, side, wFactor)
+            : 0;
         const px = ld.x - Math.sin(sd.a) * (rx + cAdd);
         const pz = ld.z - Math.cos(sd.a) * (rz + cAdd);
         row.push(pushVert(px, ld.y, pz, sd.u, vCoord, side));

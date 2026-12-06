@@ -21,7 +21,10 @@ import {
   createSculptedEarGeometry,
 } from '../three/builders/bodyBuilder';
 import {
+  buildMergedJacketGeometry,
   buildMergedPantsGeometry,
+  evaluatePantsLegFoldMod,
+  evaluateSleeveFoldMod,
   getPantsCuffMetrics,
 } from '../three/builders/clothingBuilder';
 import {
@@ -1146,6 +1149,86 @@ describe('sculpted human craniofacial anatomy & 5 morph targets', () => {
       maxOutX - minOutX > 0.006,
       `Ear must have clear 3D relief between concha and helix rim (deltaX=${(maxOutX - minOutX).toFixed(4)}m)`
     );
+  });
+});
+
+describe('denim jacket collar structure & natural cloth folds (elbows, waist, knees)', () => {
+  it('builds a structured folded trucker collar with outward normals, hair clearance, and valid 4-zone UVs', () => {
+    const rig = createHumanoidSkeleton(1.0, 1.0);
+    for (const jacketOpen of [true, false]) {
+      const jacket = buildMergedJacketGeometry(rig, 1.0, 1.0, jacketOpen);
+      assert.ok(jacket.jacketGeo !== null, `jacket geometry built (open=${jacketOpen})`);
+      assert.ok(jacket.hardwareParts.length >= 11, 'jacket buttons present');
+
+      const pos = jacket.jacketGeo.attributes.position;
+      const norm = jacket.jacketGeo.attributes.normal;
+      const uv = jacket.jacketGeo.attributes.uv;
+      let collarCount = 0;
+      let maxCollarY = -Infinity;
+      let minBackCollarZ = Infinity;
+      let maxSideCollarX = 0;
+
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const u = uv.getX(i);
+        const v = uv.getY(i);
+        assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z));
+        assert.ok(Number.isFinite(norm.getX(i)) && Number.isFinite(norm.getY(i)) && Number.isFinite(norm.getZ(i)));
+        assert.ok(u >= -1e-4 && u <= 1.0001, `jacket UV u out of bounds: ${u}`);
+        assert.ok(v >= -1e-4 && v <= 1.0001, `jacket UV v out of bounds: ${v}`);
+
+        // Zone C1 (u >= 0.855, v >= 0.50) is the sculpted folded spread collar
+        if (u >= 0.855 && v >= 0.5) {
+          collarCount++;
+          if (y > maxCollarY) maxCollarY = y;
+          if (z < minBackCollarZ && Math.abs(x) < 0.04) minBackCollarZ = z;
+          if (Math.abs(x) > maxSideCollarX) maxSideCollarX = Math.abs(x);
+        }
+      }
+
+      assert.ok(collarCount > 300, 'Sculpted folded collar has dense multi-ring topology');
+      assert.ok(maxCollarY >= 1.435 && maxCollarY <= 1.45, `Collar stand rises naturally (${maxCollarY.toFixed(4)}m)`);
+      assert.ok(minBackCollarZ >= -0.08, `Back collar stays tucked under long hair (${minBackCollarZ.toFixed(4)}m)`);
+      assert.ok(maxSideCollarX >= 0.115, `Folded collar leaf flares cleanly over shoulder yoke (${maxSideCollarX.toFixed(4)}m)`);
+    }
+  });
+
+  it('produces localized inner-elbow creases, forearm cuff stacking, and jeans behind-knee honeycombs without disturbing cuffs', () => {
+    // 1. Sleeve inner-elbow creases (theta = PI -> cosT = -1 is inner cubital fossa)
+    const shoulderVal = evaluateSleeveFoldMod(Math.PI, 0, 0, 2, 1, 1.0);
+    assert.equal(shoulderVal, 0, 'Upper shoulder ring stays crease-free for clean arm skinning');
+
+    const elbowSamples = [6, 7, 8, 9, 10].map((idx) =>
+      evaluateSleeveFoldMod(Math.PI, 1.0, 0, idx, 1, 1.0)
+    );
+    const elbowSpan = Math.max(...elbowSamples) - Math.min(...elbowSamples);
+    assert.ok(elbowSpan > 0.004, `Inner elbow creases exhibit clear 3D fold amplitude (${(elbowSpan * 1000).toFixed(2)}mm)`);
+
+    const cuffSamples = [12, 13].map((idx) =>
+      evaluateSleeveFoldMod(Math.PI * 0.5, 0, 0.9, idx, 1, 1.0)
+    );
+    const cuffSpan = Math.max(...cuffSamples) - Math.min(...cuffSamples);
+    assert.ok(cuffSpan > 0.002, `Forearm above wrist cuff has realistic denim stacking fold (${(cuffSpan * 1000).toFixed(2)}mm)`);
+
+    // 2. Jeans behind-knee honeycombs (alpha = 0 -> cosA = +1 is rear popliteal fossa) & watertight cuff cutoff
+    const rig = createHumanoidSkeleton(1.0, 1.0);
+    const kneeY = rig.boneDefs[BONE_IDX.LeftLeg].pos.y;
+    const cuffTopY = getPantsCuffMetrics(rig.boneDefs[BONE_IDX.LeftFoot].pos.y, 1.0, 1.0).cuffTopY;
+
+    const honeycombSamples = [-0.04, -0.02, 0, 0.02, 0.04].map((dy) =>
+      evaluatePantsLegFoldMod(0, kneeY + dy, kneeY, cuffTopY, 1, 1.0)
+    );
+    const honeycombSpan = Math.max(...honeycombSamples) - Math.min(...honeycombSamples);
+    assert.ok(
+      honeycombSpan > 0.0035,
+      `Behind-knee honeycombs form crisp 3D pleats (${(honeycombSpan * 1000).toFixed(2)}mm)`
+    );
+
+    // Strictly zero fold modulation at or below cuffTopY + 0.002 to preserve watertight cuff seal
+    assert.equal(evaluatePantsLegFoldMod(0, cuffTopY + 0.001, kneeY, cuffTopY, 1, 1.0), 0);
+    assert.equal(evaluatePantsLegFoldMod(Math.PI, cuffTopY - 0.01, kneeY, cuffTopY, 1, 1.0), 0);
   });
 });
 
