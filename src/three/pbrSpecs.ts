@@ -21,25 +21,25 @@ export const USER_REFERENCE_PHOTO_CALIBRATION = {
 
 export const PBR_SPECS: Record<string, PbrMaterialSpec> = {
   faceSkin: {
-    // roughness = 1.0 multiplies skinRoughnessTexture (0.12 eyes, 0.36 lips, 0.45 T-zone, 0.68 cheeks)
+    // roughness = 1.0 multiplies skinRoughnessTexture (0.12 eyes, 0.46 T-zone, 0.66 cheeks, 0.78 jaw/under-chin)
     roughness: 1.0,
     exportRoughness: 0.56,
     metalness: 0.0,
-    bumpScale: 0.002,
-    envMapIntensity: 0.58,
-    sheen: 0.12,
-    sheenRoughness: 0.72,
-    sheenColor: 0xe8b89a,
+    bumpScale: 0.0022,
+    envMapIntensity: 0.54,
+    sheen: 0.18,
+    sheenRoughness: 0.68,
+    sheenColor: 0xe9a98a,
   },
   bodySkin: {
-    roughness: 0.62,
-    exportRoughness: 0.62,
+    roughness: 0.64,
+    exportRoughness: 0.64,
     metalness: 0.0,
-    bumpScale: 0.0016,
-    envMapIntensity: 0.52,
-    sheen: 0.1,
-    sheenRoughness: 0.74,
-    sheenColor: 0xe8b89a,
+    bumpScale: 0.0017,
+    envMapIntensity: 0.48,
+    sheen: 0.14,
+    sheenRoughness: 0.72,
+    sheenColor: 0xe6a788,
   },
   fingernails: {
     roughness: 0.24,

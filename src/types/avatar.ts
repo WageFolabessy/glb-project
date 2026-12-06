@@ -54,6 +54,8 @@ export type ShirtStyle = 'black_beatles' | 'white_graphic' | 'grey_vneck' | 'pla
 export type PantsStyle = 'black_faded' | 'slate_blue' | 'ice_blue';
 export type ShoeStyle = 'brown_chuck' | 'black_chuck';
 export type CameraPreset = 'full' | 'face' | 'necklace' | 'shoes' | 'side' | 'back';
+export const LIGHTING_PRESET_IDS = ['studio', 'daylight', 'warm', 'dramatic'] as const;
+export type LightingPreset = (typeof LIGHTING_PRESET_IDS)[number];
 
 export type MorphWeights = Record<MorphTargetName, number>;
 
@@ -67,6 +69,7 @@ export interface AvatarState {
   shirtStyle: ShirtStyle;
   pantsStyle: PantsStyle;
   shoeStyle: ShoeStyle;
+  lightingPreset: LightingPreset;
   showNecklace: boolean;
   showRuler: boolean;
   showSkeleton: boolean;
@@ -117,6 +120,7 @@ export const DEFAULT_AVATAR_STATE: AvatarState = {
   shirtStyle: 'black_beatles',
   pantsStyle: 'black_faded',
   shoeStyle: 'brown_chuck',
+  lightingPreset: 'studio',
   showNecklace: true,
   showRuler: false,
   showSkeleton: false,

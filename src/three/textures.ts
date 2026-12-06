@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { AvatarState } from '../types/avatar';
 import { drawRoundedRectPath, shadeHexColor } from '../utils/math';
+import { evaluateNeckContactShadow } from './lightingPresets';
 import { computeFacePhotoRect } from './pbrSpecs';
 
 export class AvatarTextureSet {
@@ -116,11 +117,12 @@ export class AvatarTextureSet {
     this.skinRoughnessCanvas = skinRough.canvas;
     this.skinRoughnessTexture = skinRough.texture;
 
-    const bodySkin = makeCanvasTex(512, 512, true, false);
+    const bodySkin = makeCanvasTex(512, 512, false, true);
     this.bodySkinCanvas = bodySkin.canvas;
     this.bodySkinTexture = bodySkin.texture;
 
     const bodySkinBump = makeCanvasTex(512, 512, true, false, true);
+    bodySkinBump.texture.repeat.set(3, 3);
     this.bodySkinBumpCanvas = bodySkinBump.canvas;
     this.bodySkinBumpTexture = bodySkinBump.texture;
 
@@ -253,18 +255,19 @@ export class AvatarTextureSet {
     const h = this.bodySkinCanvas.height;
 
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, shadeHexColor(state.skinColor, -8));
+    grad.addColorStop(0, shadeHexColor(state.skinColor, -6));
     grad.addColorStop(0.5, state.skinColor);
     grad.addColorStop(1, shadeHexColor(state.skinColor, -5));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    for (let i = 0; i < 40; i++) {
+    // Organic warm dermal undertone mottling across both zones
+    for (let i = 0; i < 44; i++) {
       const gx = (i * 137) % w;
       const gy = (i * 199) % h;
-      const rad = 32 + (i % 45);
+      const rad = 30 + (i % 44);
       const g = ctx.createRadialGradient(gx, gy, 2, gx, gy, rad);
-      g.addColorStop(0, i % 2 === 0 ? 'rgba(185, 110, 75, 0.08)' : 'rgba(255, 224, 195, 0.07)');
+      g.addColorStop(0, i % 2 === 0 ? 'rgba(182, 102, 70, 0.085)' : 'rgba(255, 224, 195, 0.07)');
       g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g;
       ctx.fillRect(gx - rad, gy - rad, rad * 2, rad * 2);
@@ -273,6 +276,106 @@ export class AvatarTextureSet {
     for (let i = 0; i < 2200; i++) {
       ctx.fillRect((i * 73) % w, (i * 151) % h, 2, 2);
     }
+
+    // =========================================================================
+    // ZONE A (u: 0.00..0.48): DEDICATED NECK & UPPER CHEST CONTACT SHADOWS
+    // Soft anatomical AO under chin/jawline, under hair nape/sides, & under collar
+    // =========================================================================
+    const neckZoneW = Math.round(w * 0.48);
+    const hasJacket = state.jacketStyle !== 'none';
+    const aoW = 48;
+    const aoH = 64;
+    const aoCanvas = document.createElement('canvas');
+    aoCanvas.width = aoW;
+    aoCanvas.height = aoH;
+    const aoCtx = aoCanvas.getContext('2d');
+    if (aoCtx) {
+      const imgData = aoCtx.createImageData(aoW, aoH);
+      const d = imgData.data;
+      for (let py = 0; py < aoH; py++) {
+        // canvasY = 0 corresponds to v = 1 (cranial under-chin), canvasY = aoH-1 -> v = 0 (lower chest)
+        const vNorm = 1 - py / (aoH - 1);
+        for (let px = 0; px < aoW; px++) {
+          const uFrac = px / (aoW - 1);
+          const shadow = evaluateNeckContactShadow(uFrac, vNorm, hasJacket);
+          const idx = (py * aoW + px) * 4;
+          // Warm dark espresso-umber shadow tint (realistic subsurface-scattered skin shadow, never muddy grey!)
+          d[idx] = 48;
+          d[idx + 1] = 22;
+          d[idx + 2] = 13;
+          d[idx + 3] = Math.round(shadow.totalOcclusion * 255);
+        }
+      }
+      aoCtx.putImageData(imgData, 0, 0);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, neckZoneW + 2, h);
+      ctx.clip();
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(aoCanvas, 0, 0, neckZoneW, h);
+
+      // Subtle anatomical sternocleidomastoid (SCM) diagonal V-hollow & suprasternal notch depth
+      const frontX = neckZoneW * 0.5;
+      const notchGrad = ctx.createRadialGradient(frontX, h * 0.57, 2, frontX, h * 0.57, neckZoneW * 0.14);
+      notchGrad.addColorStop(0, 'rgba(64, 32, 18, 0.24)');
+      notchGrad.addColorStop(0.6, 'rgba(68, 34, 20, 0.08)');
+      notchGrad.addColorStop(1, 'rgba(68, 34, 20, 0)');
+      ctx.fillStyle = notchGrad;
+      ctx.beginPath();
+      ctx.ellipse(frontX, h * 0.57, neckZoneW * 0.13, h * 0.055, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      [-1, 1].forEach((side) => {
+        // Soft shadow tucked laterally beside each SCM tendon leading up toward the mastoid
+        const scmGrad = ctx.createLinearGradient(
+          frontX + side * neckZoneW * 0.06,
+          h * 0.54,
+          frontX + side * neckZoneW * 0.19,
+          h * 0.36
+        );
+        scmGrad.addColorStop(0, 'rgba(68, 36, 20, 0.12)');
+        scmGrad.addColorStop(0.5, 'rgba(72, 38, 22, 0.09)');
+        scmGrad.addColorStop(1, 'rgba(72, 38, 22, 0)');
+        ctx.strokeStyle = scmGrad;
+        ctx.lineWidth = 10;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(frontX + side * neckZoneW * 0.075, h * 0.56);
+        ctx.quadraticCurveTo(
+          frontX + side * neckZoneW * 0.13,
+          h * 0.44,
+          frontX + side * neckZoneW * 0.185,
+          h * 0.30
+        );
+        ctx.stroke();
+
+        // Gentle specular catch on the raised anterior SCM ridge
+        ctx.strokeStyle = 'rgba(255, 226, 198, 0.075)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(frontX + side * neckZoneW * 0.05, h * 0.55);
+        ctx.quadraticCurveTo(
+          frontX + side * neckZoneW * 0.10,
+          h * 0.43,
+          frontX + side * neckZoneW * 0.155,
+          h * 0.31
+        );
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // ZONE B (u: 0.50..1.00): CLEAN WARM SKIN FOR EARS, ARMS, WRISTS & HANDS
+    // =========================================================================
+    const limbGlow = ctx.createRadialGradient(w * 0.75, h * 0.5, 20, w * 0.75, h * 0.5, w * 0.28);
+    limbGlow.addColorStop(0, 'rgba(255, 222, 196, 0.055)');
+    limbGlow.addColorStop(0.7, 'rgba(180, 96, 68, 0.035)');
+    limbGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = limbGlow;
+    ctx.fillRect(w * 0.5, 0, w * 0.5, h);
+
     this.bodySkinTexture.needsUpdate = true;
   }
 
@@ -503,13 +606,21 @@ export class AvatarTextureSet {
       rctx.fillStyle = 'rgb(168, 168, 168)';
       rctx.fillRect(0, 0, w, h);
 
-      // Slightly higher roughness along outer temples, jaw & scalp hairline (~0.74..0.88)
-      const hairlineR = rctx.createLinearGradient(0, h * 0.12, 0, h * 0.31);
-      hairlineR.addColorStop(0, 'rgb(228, 228, 228)');
-      hairlineR.addColorStop(0.65, 'rgb(206, 206, 206)');
+      // Slightly higher roughness along outer temples, jaw, under-chin & scalp hairline (~0.76..0.89)
+      const hairlineR = rctx.createLinearGradient(0, h * 0.12, 0, h * 0.34);
+      hairlineR.addColorStop(0, 'rgb(230, 230, 230)');
+      hairlineR.addColorStop(0.65, 'rgb(208, 208, 208)');
       hairlineR.addColorStop(1, 'rgba(168, 168, 168, 0)');
       rctx.fillStyle = hairlineR;
-      rctx.fillRect(0, h * 0.12, w, h * 0.19);
+      rctx.fillRect(0, h * 0.12, w, h * 0.22);
+
+      // Matte under-chin & sub-mandibular shadow band so specular light never glares beneath jaw
+      const underChinR = rctx.createLinearGradient(0, h * 0.77, 0, h * 0.90);
+      underChinR.addColorStop(0, 'rgba(168, 168, 168, 0)');
+      underChinR.addColorStop(0.55, 'rgb(208, 208, 208)');
+      underChinR.addColorStop(1, 'rgb(224, 224, 224)');
+      rctx.fillStyle = underChinR;
+      rctx.fillRect(0, h * 0.77, w, h * 0.13);
 
       // Natural realistic T-zone & cheekbone specular sheen (forehead, nose bridge/tip, cheekbones, chin)
       const paintSheenZone = (cx: number, cy: number, rx: number, ry: number, minVal: number) => {
@@ -962,74 +1073,120 @@ export class AvatarTextureSet {
       ctx.stroke();
     });
 
-    // Seamless photographic facial color zones + unclipped feathered side-plane depth
+    // Seamless photographic facial color zones + warm subsurface glow + soft under-hair & under-chin depth
     [-1, 1].forEach((side) => {
+      // Warm dermal subsurface bloodflow across upper cheek & malar prominence
       const cheekGrad = ctx.createRadialGradient(
         w * 0.5 + side * 68,
         h * 0.548,
         6,
         w * 0.5 + side * 68,
         h * 0.548,
-        46
+        52
       );
-      cheekGrad.addColorStop(0, 'rgba(176, 86, 62, 0.11)');
-      cheekGrad.addColorStop(0.6, 'rgba(176, 92, 66, 0.04)');
-      cheekGrad.addColorStop(1, 'rgba(176, 92, 66, 0)');
+      cheekGrad.addColorStop(0, 'rgba(182, 84, 58, 0.135)');
+      cheekGrad.addColorStop(0.6, 'rgba(176, 90, 64, 0.055)');
+      cheekGrad.addColorStop(1, 'rgba(176, 90, 64, 0)');
       ctx.fillStyle = cheekGrad;
       ctx.beginPath();
-      ctx.arc(w * 0.5 + side * 68, h * 0.548, 48, 0, Math.PI * 2);
+      ctx.arc(w * 0.5 + side * 68, h * 0.548, 54, 0, Math.PI * 2);
       ctx.fill();
 
-      // True lateral jaw/cheek side-plane shadow (strictly unclipped circle so ZERO hard smudge edge!)
-      const sidePlaneGrad = ctx.createRadialGradient(
-        w * 0.5 + side * 142,
-        h * 0.635,
-        8,
-        w * 0.5 + side * 142,
-        h * 0.635,
-        74
+      // Delicate lower-cheek buccal hollow sculpting so cheekbones catch key light cleanly
+      const hollowGrad = ctx.createRadialGradient(
+        w * 0.5 + side * 92,
+        h * 0.625,
+        6,
+        w * 0.5 + side * 92,
+        h * 0.625,
+        46
       );
-      sidePlaneGrad.addColorStop(0, 'rgba(64, 34, 20, 0.09)');
-      sidePlaneGrad.addColorStop(0.65, 'rgba(68, 38, 22, 0.035)');
-      sidePlaneGrad.addColorStop(1, 'rgba(68, 38, 22, 0)');
-      ctx.fillStyle = sidePlaneGrad;
+      hollowGrad.addColorStop(0, 'rgba(72, 36, 20, 0.085)');
+      hollowGrad.addColorStop(0.65, 'rgba(72, 36, 20, 0.03)');
+      hollowGrad.addColorStop(1, 'rgba(72, 36, 20, 0)');
+      ctx.fillStyle = hollowGrad;
       ctx.beginPath();
-      ctx.arc(w * 0.5 + side * 142, h * 0.635, 76, 0, Math.PI * 2);
+      ctx.arc(w * 0.5 + side * 92, h * 0.625, 48, 0, Math.PI * 2);
       ctx.fill();
 
-      // Sub-mandibular underside ambient shadow well below jawline so side profile reads crisply
-      const underJawGrad = ctx.createRadialGradient(
-        w * 0.5 + side * 112,
-        h * 0.805,
-        12,
-        w * 0.5 + side * 112,
-        h * 0.805,
+      // True lateral jaw/cheek side-plane shadow + soft over-ear sideburn hair cast shadow
+      const sidePlaneGrad = ctx.createRadialGradient(
+        w * 0.5 + side * 144,
+        h * 0.615,
+        10,
+        w * 0.5 + side * 144,
+        h * 0.615,
         82
       );
-      underJawGrad.addColorStop(0, 'rgba(54, 28, 16, 0.17)');
-      underJawGrad.addColorStop(0.6, 'rgba(54, 28, 16, 0.06)');
-      underJawGrad.addColorStop(1, 'rgba(54, 28, 16, 0)');
-      ctx.fillStyle = underJawGrad;
+      sidePlaneGrad.addColorStop(0, 'rgba(54, 28, 16, 0.16)');
+      sidePlaneGrad.addColorStop(0.62, 'rgba(62, 34, 20, 0.07)');
+      sidePlaneGrad.addColorStop(1, 'rgba(62, 34, 20, 0)');
+      ctx.fillStyle = sidePlaneGrad;
       ctx.beginPath();
-      ctx.arc(w * 0.5 + side * 112, h * 0.805, 84, 0, Math.PI * 2);
+      ctx.arc(w * 0.5 + side * 144, h * 0.615, 84, 0, Math.PI * 2);
       ctx.fill();
 
-      // Soft unclipped temple depth framing the lateral brow & forehead
-      const templeGrad = ctx.createRadialGradient(
-        w * 0.5 + side * 124,
-        h * 0.435,
-        8,
-        w * 0.5 + side * 124,
-        h * 0.435,
-        54
+      // Sub-mandibular underside ambient shadow well below jawline so chin & jaw separate crisply from neck
+      const underJawGrad = ctx.createRadialGradient(
+        w * 0.5 + side * 108,
+        h * 0.808,
+        14,
+        w * 0.5 + side * 108,
+        h * 0.808,
+        88
       );
-      templeGrad.addColorStop(0, 'rgba(68, 38, 22, 0.09)');
-      templeGrad.addColorStop(1, 'rgba(68, 38, 22, 0)');
+      underJawGrad.addColorStop(0, 'rgba(46, 22, 12, 0.24)');
+      underJawGrad.addColorStop(0.58, 'rgba(52, 26, 14, 0.11)');
+      underJawGrad.addColorStop(1, 'rgba(52, 26, 14, 0)');
+      ctx.fillStyle = underJawGrad;
+      ctx.beginPath();
+      ctx.arc(w * 0.5 + side * 108, h * 0.808, 90, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Soft unclipped temple & hair-frame shadow framing the lateral brow & forehead
+      const templeGrad = ctx.createRadialGradient(
+        w * 0.5 + side * 126,
+        h * 0.435,
+        10,
+        w * 0.5 + side * 126,
+        h * 0.435,
+        64
+      );
+      templeGrad.addColorStop(0, 'rgba(52, 28, 16, 0.16)');
+      templeGrad.addColorStop(0.62, 'rgba(60, 32, 18, 0.06)');
+      templeGrad.addColorStop(1, 'rgba(60, 32, 18, 0)');
       ctx.fillStyle = templeGrad;
       ctx.beginPath();
-      ctx.arc(w * 0.5 + side * 124, h * 0.435, 56, 0, Math.PI * 2);
+      ctx.arc(w * 0.5 + side * 126, h * 0.435, 66, 0, Math.PI * 2);
       ctx.fill();
     });
+
+    // Soft curved under-hair forehead ambient shadow cast directly beneath the swept-back hairline
+    const underHairForehead = ctx.createLinearGradient(0, h * 0.332, 0, h * 0.408);
+    underHairForehead.addColorStop(0, 'rgba(44, 22, 12, 0.22)');
+    underHairForehead.addColorStop(0.52, 'rgba(52, 26, 14, 0.10)');
+    underHairForehead.addColorStop(1, 'rgba(52, 26, 14, 0)');
+    ctx.fillStyle = underHairForehead;
+    ctx.beginPath();
+    ctx.ellipse(w * 0.5, h * 0.356, w * 0.21, h * 0.056, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Central sub-mental under-chin shadow directly beneath the chin pad (frames chin cleanly from below)
+    const underChinCenter = ctx.createRadialGradient(
+      w * 0.5,
+      h * 0.822,
+      10,
+      w * 0.5,
+      h * 0.822,
+      86
+    );
+    underChinCenter.addColorStop(0, 'rgba(44, 20, 11, 0.30)');
+    underChinCenter.addColorStop(0.55, 'rgba(50, 24, 13, 0.14)');
+    underChinCenter.addColorStop(1, 'rgba(50, 24, 13, 0)');
+    ctx.fillStyle = underChinCenter;
+    ctx.beginPath();
+    ctx.ellipse(w * 0.5, h * 0.822, 92, 48, 0, 0, Math.PI * 2);
+    ctx.fill();
 
     // Expressive realistic human eyes, brows, sculpted nose & natural masculine lips (skipped when photo projected)
     if (!state.faceImage) {
@@ -1696,9 +1853,50 @@ export class AvatarTextureSet {
     }
 
     const isLightShirt = state.shirtStyle === 'white_graphic' || state.shirtStyle === 'grey_vneck';
+    const hasJacket = state.jacketStyle !== 'none';
+
+    // Soft ambient contact shadow tucked right underneath the crew-neck rib & upper collar line
+    const collarAo = ctx.createLinearGradient(0, h * 0.055, 0, h * 0.215);
+    collarAo.addColorStop(0, isLightShirt ? 'rgba(18, 24, 38, 0.26)' : 'rgba(2, 4, 8, 0.42)');
+    collarAo.addColorStop(0.45, isLightShirt ? 'rgba(22, 30, 44, 0.11)' : 'rgba(2, 4, 8, 0.20)');
+    collarAo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = collarAo;
+    ctx.fillRect(0, h * 0.055, w, h * 0.16);
+
+    // Soft cast shadow along left & right chest edges tucked underneath an open trucker jacket placket/lapels
+    if (hasJacket && state.jacketOpen) {
+      const lapelAlpha = isLightShirt ? 0.24 : 0.38;
+      // Right front jacket edge casts shadow inward toward center front (u ~ 0.35..0.44)
+      const leftEdgeAo = ctx.createLinearGradient(w * 0.35, 0, w * 0.445, 0);
+      leftEdgeAo.addColorStop(0, `rgba(6, 10, 18, ${lapelAlpha})`);
+      leftEdgeAo.addColorStop(0.52, `rgba(6, 10, 18, ${(lapelAlpha * 0.48).toFixed(2)})`);
+      leftEdgeAo.addColorStop(1, 'rgba(6, 10, 18, 0)');
+      ctx.fillStyle = leftEdgeAo;
+      ctx.fillRect(w * 0.35, h * 0.12, w * 0.095, h * 0.80);
+
+      // Left front jacket edge casts shadow inward toward center front (u ~ 0.555..0.65)
+      const rightEdgeAo = ctx.createLinearGradient(w * 0.65, 0, w * 0.555, 0);
+      rightEdgeAo.addColorStop(0, `rgba(6, 10, 18, ${lapelAlpha})`);
+      rightEdgeAo.addColorStop(0.52, `rgba(6, 10, 18, ${(lapelAlpha * 0.48).toFixed(2)})`);
+      rightEdgeAo.addColorStop(1, 'rgba(6, 10, 18, 0)');
+      ctx.fillStyle = rightEdgeAo;
+      ctx.fillRect(w * 0.555, h * 0.12, w * 0.095, h * 0.80);
+    }
+
+    // Subtle soft contact shadow beneath the double dog-tag pendant resting on the chest
+    if (state.showNecklace && (!hasJacket || state.jacketOpen)) {
+      const tagAo = ctx.createRadialGradient(w * 0.502, h * 0.56, 4, w * 0.502, h * 0.56, 36);
+      tagAo.addColorStop(0, isLightShirt ? 'rgba(15, 23, 42, 0.16)' : 'rgba(0, 0, 0, 0.28)');
+      tagAo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = tagAo;
+      ctx.beginPath();
+      ctx.ellipse(w * 0.502, h * 0.56, 26, 40, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     const hemGrad = ctx.createLinearGradient(0, h * 0.86, 0, h);
     hemGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    hemGrad.addColorStop(1, isLightShirt ? 'rgba(15, 23, 42, 0.12)' : 'rgba(0, 0, 0, 0.28)');
+    hemGrad.addColorStop(1, isLightShirt ? 'rgba(15, 23, 42, 0.14)' : 'rgba(0, 0, 0, 0.30)');
     ctx.fillStyle = hemGrad;
     ctx.fillRect(0, h * 0.86, w, h * 0.14);
 
@@ -1861,6 +2059,45 @@ export class AvatarTextureSet {
     chestFade.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = chestFade;
     ctx.fillRect(0, h * 0.14, torsoW, h * 0.44);
+
+    // Soft cast shadow directly beneath the folded 3D spread collar leaf onto the upper yoke
+    const underCollarAo = ctx.createLinearGradient(0, 0, 0, h * 0.145);
+    underCollarAo.addColorStop(0, 'rgba(4, 6, 12, 0.42)');
+    underCollarAo.addColorStop(0.48, 'rgba(4, 6, 12, 0.22)');
+    underCollarAo.addColorStop(1, 'rgba(4, 6, 12, 0)');
+    ctx.fillStyle = underCollarAo;
+    ctx.fillRect(0, 0, torsoW, h * 0.145);
+
+    // Subtle soft under-hair contact shadow across the upper rear shoulder yoke behind the neck
+    const rearCenterX = isOpen ? torsoW * 0.5 : torsoW * 0.0;
+    const hairYokeAo = ctx.createRadialGradient(
+      rearCenterX,
+      h * 0.11,
+      14,
+      rearCenterX,
+      h * 0.11,
+      torsoW * 0.22
+    );
+    hairYokeAo.addColorStop(0, 'rgba(4, 6, 10, 0.28)');
+    hairYokeAo.addColorStop(0.6, 'rgba(4, 6, 10, 0.10)');
+    hairYokeAo.addColorStop(1, 'rgba(4, 6, 10, 0)');
+    ctx.fillStyle = hairYokeAo;
+    ctx.fillRect(0, 0, torsoW, h * 0.26);
+    if (!isOpen) {
+      const hairYokeWrap = ctx.createRadialGradient(
+        torsoW,
+        h * 0.11,
+        14,
+        torsoW,
+        h * 0.11,
+        torsoW * 0.22
+      );
+      hairYokeWrap.addColorStop(0, 'rgba(4, 6, 10, 0.28)');
+      hairYokeWrap.addColorStop(0.6, 'rgba(4, 6, 10, 0.10)');
+      hairYokeWrap.addColorStop(1, 'rgba(4, 6, 10, 0)');
+      ctx.fillStyle = hairYokeWrap;
+      ctx.fillRect(torsoW * 0.72, 0, torsoW * 0.28, h * 0.26);
+    }
 
     // Soft waist-gather drape shading right above the waistband (y: 0.64..0.91)
     for (let f = 0; f < 9; f++) {

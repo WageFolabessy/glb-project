@@ -1,11 +1,13 @@
 import { useRef, type ChangeEvent } from 'react';
-import { Camera, Check, Download, Play, Sparkles, Square, Tag, X } from 'lucide-react';
+import { Camera, Check, Download, Play, Sparkles, Square, Sun, Tag, X } from 'lucide-react';
 import { ANIMATION_CLIP_CATALOG } from '../three/animations';
+import { getLightingPresetConfig, LIGHTING_PRESETS } from '../three/lightingPresets';
 import {
   type AnimationClipId,
   type AvatarState,
   type ExpressionPreset,
   type JacketStyle,
+  type LightingPreset,
   type MorphTargetName,
   type PantsStyle,
   type PoseName,
@@ -41,6 +43,7 @@ interface ControlPanelProps {
   onShirtStyleChange: (style: ShirtStyle) => void;
   onPantsStyleChange: (style: PantsStyle) => void;
   onShoeStyleChange: (style: ShoeStyle) => void;
+  onLightingPresetChange: (preset: LightingPreset) => void;
   onToggleNecklace: () => void;
   onDogTagUpload: (file: File) => void;
   onClearDogTagPhoto: () => void;
@@ -137,6 +140,7 @@ export function ControlPanel({
   onShirtStyleChange,
   onPantsStyleChange,
   onShoeStyleChange,
+  onLightingPresetChange,
   onToggleNecklace,
   onDogTagUpload,
   onClearDogTagPhoto,
@@ -144,6 +148,7 @@ export function ControlPanel({
 }: ControlPanelProps) {
   const faceInputRef = useRef<HTMLInputElement | null>(null);
   const dogTagInputRef = useRef<HTMLInputElement | null>(null);
+  const activeLighting = getLightingPresetConfig(state.lightingPreset);
 
   const heightM = (state.heightCm / 100).toFixed(2);
   const coveredByClosedJacket =
@@ -200,6 +205,45 @@ export function ControlPanel({
 
       {/* Scrollable Control Sections */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {/* Pencahayaan Studio */}
+        <section
+          aria-label="Preset Pencahayaan Studio"
+          className="bg-slate-800/50 border border-amber-400/25 rounded-2xl p-3 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+              <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Pencahayaan Studio</span>
+            </h3>
+            <span className="text-[10px] text-slate-400 truncate">{activeLighting.label}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {LIGHTING_PRESETS.map((preset) => {
+              const isSelected = state.lightingPreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => onLightingPresetChange(preset.id)}
+                  className={`py-1.5 px-2.5 rounded-xl text-[11px] font-medium border transition flex items-center gap-2 cursor-pointer ${optionBtnClass(
+                    isSelected,
+                    'amber'
+                  )}`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
+                    style={{ backgroundColor: preset.swatchHex }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[10px] text-slate-400 leading-snug">{activeLighting.shortDesc}</p>
+        </section>
+
         {/* 1. Rig Tulang, Pose & Klip Animasi .glb */}
         <section className="bg-slate-800/50 border border-sky-500/30 rounded-2xl p-3.5 space-y-3">
           <div className="flex items-center justify-between">

@@ -844,6 +844,8 @@ export function buildMergedBodySkinGeometry(
     },
   }));
   const neckMeshGeo = createOrganicLoft(neckRings, 32);
+  // Zone A (u: 0.00..0.48): dedicated anatomical neck & throat contact-shadow UV zone
+  remapUVsToRect(neckMeshGeo, 0.0, 0.48, 0.0, 1.0);
   attachSkinWeights(neckMeshGeo, (_x, y) => {
     const tHead = smoothstep(1.46 * hRatio, 1.52 * hRatio, y);
     const tNeck = smoothstep(1.37 * hRatio, 1.43 * hRatio, y) * (1 - tHead);
@@ -856,9 +858,10 @@ export function buildMergedBodySkinGeometry(
   });
   skinParts.push(neckMeshGeo);
 
-  // 2. Anatomically Sculpted 3D Human Ears (helix rim, scapha groove, antihelix, recessed concha bowl, tragus & lobule)
+  // 2. Anatomically Sculpted 3D Human Ears (mapped to Zone B clean skin)
   [-1, 1].forEach((side) => {
     const earGeo = createSculptedEarGeometry(side, headCenter, headSlimFactor);
+    remapUVsToRect(earGeo, 0.52, 0.98, 0.02, 0.98);
     attachSkinWeights(earGeo, () => [[BONE_IDX.Head, 1.0]]);
     skinParts.push(earGeo);
   });
@@ -1077,6 +1080,7 @@ export function buildMergedBodySkinGeometry(
       });
 
       const armSkinGeo = createOrganicLoft(armRings, 24, { capBottom: true });
+      remapUVsToRect(armSkinGeo, 0.52, 0.98, 0.02, 0.98);
       attachSkinWeights(armSkinGeo, weightFn);
       skinParts.push(armSkinGeo);
     } else {
@@ -1095,6 +1099,7 @@ export function buildMergedBodySkinGeometry(
         rz: r.rz,
       }));
       const wristGeo = createOrganicLoft(wristRings, 20);
+      remapUVsToRect(wristGeo, 0.52, 0.98, 0.02, 0.98);
       attachSkinWeights(wristGeo, weightFn);
       skinParts.push(wristGeo);
     }
@@ -1110,6 +1115,7 @@ export function buildMergedBodySkinGeometry(
       wFactor,
       armBones
     );
+    handResult.skinParts.forEach((part) => remapUVsToRect(part, 0.52, 0.98, 0.02, 0.98));
     skinParts.push(...handResult.skinParts);
     nailParts.push(...handResult.nailParts);
   });

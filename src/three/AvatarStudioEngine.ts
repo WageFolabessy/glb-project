@@ -18,6 +18,7 @@ import { buildMergedHairGeometry } from './builders/hairBuilder';
 import { createSculptedHeadWithMorphs } from './builders/headBuilder';
 import { disposeObjectTree, mergeSkinnedGeometries } from './geometryUtils';
 import { buildRiggedGLBArrayBuffer } from './glbExporter';
+import { getLightingPresetConfig, type LightingPresetConfig } from './lightingPresets';
 import { PBR_SPECS } from './pbrSpecs';
 import { createHumanoidSkeleton, getPoseTargets } from './skeleton';
 import { AvatarTextureSet } from './textures';
@@ -98,6 +99,18 @@ export class AvatarStudioEngine {
   private readonly rulerGroup: THREE.Group;
   private readonly textures: AvatarTextureSet;
 
+  // Dynamic studio lighting rig & stage materials (smoothly interpolated across presets)
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly keyLight: THREE.DirectionalLight;
+  private readonly fillLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
+  private readonly floorMat: THREE.MeshStandardMaterial;
+  private readonly ringMat: THREE.MeshBasicMaterial;
+  private readonly contactShadowMat: THREE.MeshBasicMaterial;
+  private readonly contactShadowTex: THREE.CanvasTexture;
+  private studioGrid: THREE.GridHelper;
+  private targetLighting: LightingPresetConfig;
+
   private skeletonHelper: THREE.SkeletonHelper | null = null;
   private currentRig: RigData | null = null;
   private state: AvatarState;
@@ -125,10 +138,12 @@ export class AvatarStudioEngine {
     pinchMidY: 0,
   };
 
-  // Pre-allocated scratch math objects for zero-GC animation loop
+  // Pre-allocated scratch math objects for zero-GC animation & lighting transition loop
   private readonly tmpHipGoal = new THREE.Vector3();
   private readonly tmpEuler = new THREE.Euler();
   private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpColor = new THREE.Color();
+  private readonly tmpLightPos = new THREE.Vector3();
 
   private disposed = false;
   private rafId: number | null = null;
@@ -153,9 +168,14 @@ export class AvatarStudioEngine {
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
 
+    this.targetLighting = getLightingPresetConfig(this.state.lightingPreset);
+
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0b1120);
-    this.scene.fog = new THREE.FogExp2(0x0b1120, 0.062);
+    this.scene.background = new THREE.Color(this.targetLighting.backgroundHex);
+    this.scene.fog = new THREE.FogExp2(
+      this.targetLighting.fogHex,
+      this.targetLighting.fogDensity
+    );
 
     this.camera = new THREE.PerspectiveCamera(35, width / height, 0.04, 50);
 
@@ -167,7 +187,7 @@ export class AvatarStudioEngine {
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = this.targetLighting.exposure;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     if (!this.isSoftwareGl) {
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -181,63 +201,97 @@ export class AvatarStudioEngine {
     this.envRT = this.pmremGenerator.fromScene(roomEnv, 0.04);
     roomEnv.dispose();
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.56;
+    this.scene.environmentIntensity = this.targetLighting.envIntensity;
 
     // 3-point soft studio lighting calibrated for PBR sheen, bump relief, and specular contrast
-    const hemiLight = new THREE.HemisphereLight(0xf1f7ff, 0x1c2436, 0.96);
-    this.scene.add(hemiLight);
-
-    const keyLight = new THREE.DirectionalLight(0xfff1e0, 1.72);
-    keyLight.position.set(2.05, 3.35, 2.65);
-    if (!this.isSoftwareGl) {
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.width = 1024;
-      keyLight.shadow.mapSize.height = 1024;
-      keyLight.shadow.camera.near = 0.5;
-      keyLight.shadow.camera.far = 10;
-      keyLight.shadow.camera.left = -1.5;
-      keyLight.shadow.camera.right = 1.5;
-      keyLight.shadow.camera.top = 2.4;
-      keyLight.shadow.camera.bottom = -0.5;
-      keyLight.shadow.bias = -0.0005;
-      keyLight.shadow.normalBias = 0.008;
-    }
-    this.scene.add(keyLight);
-
-    const fillLight = new THREE.DirectionalLight(0xd4e9ff, 0.72);
-    fillLight.position.set(-2.35, 1.85, 1.95);
-    this.scene.add(fillLight);
-
-    const rimLight = new THREE.DirectionalLight(0x8be0ff, 0.88);
-    rimLight.position.set(-0.75, 2.55, -2.55);
-    this.scene.add(rimLight);
-
-    // Studio Podium & Grid
-    this.studioGroup = new THREE.Group();
-    const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(2.6, 56),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.88, metalness: 0.08 })
+    this.hemiLight = new THREE.HemisphereLight(
+      this.targetLighting.hemi.skyHex,
+      this.targetLighting.hemi.groundHex,
+      this.targetLighting.hemi.intensity
     );
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(
+      this.targetLighting.key.colorHex,
+      this.targetLighting.key.intensity
+    );
+    this.keyLight.position.set(...this.targetLighting.key.position);
+    if (!this.isSoftwareGl) {
+      this.keyLight.castShadow = true;
+      this.keyLight.shadow.mapSize.width = 1024;
+      this.keyLight.shadow.mapSize.height = 1024;
+      this.keyLight.shadow.camera.near = 0.5;
+      this.keyLight.shadow.camera.far = 10;
+      this.keyLight.shadow.camera.left = -1.5;
+      this.keyLight.shadow.camera.right = 1.5;
+      this.keyLight.shadow.camera.top = 2.4;
+      this.keyLight.shadow.camera.bottom = -0.5;
+      this.keyLight.shadow.bias = -0.0005;
+      this.keyLight.shadow.normalBias = 0.008;
+    }
+    this.scene.add(this.keyLight);
+
+    this.fillLight = new THREE.DirectionalLight(
+      this.targetLighting.fill.colorHex,
+      this.targetLighting.fill.intensity
+    );
+    this.fillLight.position.set(...this.targetLighting.fill.position);
+    this.scene.add(this.fillLight);
+
+    this.rimLight = new THREE.DirectionalLight(
+      this.targetLighting.rim.colorHex,
+      this.targetLighting.rim.intensity
+    );
+    this.rimLight.position.set(...this.targetLighting.rim.position);
+    this.scene.add(this.rimLight);
+
+    // Studio Podium, Soft Radial Contact Shadow & Grid
+    this.studioGroup = new THREE.Group();
+    this.floorMat = new THREE.MeshStandardMaterial({
+      color: this.targetLighting.floorHex,
+      roughness: 0.88,
+      metalness: 0.06,
+    });
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(2.8, 56), this.floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.studioGroup.add(floor);
 
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.46, 0.485, 64),
-      new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.35,
-        side: THREE.DoubleSide,
-      })
-    );
+    this.ringMat = new THREE.MeshBasicMaterial({
+      color: this.targetLighting.ringHex,
+      transparent: true,
+      opacity: this.targetLighting.ringOpacity,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.485, 64), this.ringMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.002;
     this.studioGroup.add(ring);
 
-    const grid = new THREE.GridHelper(5, 20, 0x1e293b, 0x1e293b);
-    grid.position.y = 0.001;
-    this.studioGroup.add(grid);
+    // Procedural dual-foot soft contact shadow grounding the avatar on both GPU and software WebGL
+    this.contactShadowTex = this.createGroundContactShadowTexture();
+    this.contactShadowMat = new THREE.MeshBasicMaterial({
+      map: this.contactShadowTex,
+      transparent: true,
+      opacity: this.targetLighting.contactShadowOpacity,
+      depthWrite: false,
+    });
+    const contactShadowDisc = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.76, 0.62),
+      this.contactShadowMat
+    );
+    contactShadowDisc.rotation.x = -Math.PI / 2;
+    contactShadowDisc.position.set(0, 0.0035, 0.02);
+    this.studioGroup.add(contactShadowDisc);
+
+    this.studioGrid = new THREE.GridHelper(
+      5,
+      20,
+      this.targetLighting.gridColorHex,
+      this.targetLighting.gridColorHex
+    );
+    this.studioGrid.position.y = 0.001;
+    this.studioGroup.add(this.studioGrid);
     this.scene.add(this.studioGroup);
 
     this.avatarRoot = new THREE.Group();
@@ -298,6 +352,9 @@ export class AvatarStudioEngine {
       this.clipElapsed = 0;
     }
 
+    const prevHasJacket = prev.jacketStyle !== 'none';
+    const nextHasJacket = nextState.jacketStyle !== 'none';
+
     const skinChanged =
       prev.skinColor !== nextState.skinColor ||
       prev.faceImage !== nextState.faceImage ||
@@ -311,9 +368,17 @@ export class AvatarStudioEngine {
         this.textures.redrawBodySkinTexture(this.state);
         this.textures.redrawFingernailTexture(this.state);
       }
+    } else if (prevHasJacket !== nextHasJacket) {
+      // Neck under-collar shadow adapts when putting on or removing the trucker jacket
+      this.textures.redrawBodySkinTexture(this.state);
     }
 
-    if (prev.shirtStyle !== nextState.shirtStyle) {
+    if (
+      prev.shirtStyle !== nextState.shirtStyle ||
+      prevHasJacket !== nextHasJacket ||
+      prev.jacketOpen !== nextState.jacketOpen ||
+      prev.showNecklace !== nextState.showNecklace
+    ) {
       this.textures.redrawShirtTexture(this.state);
     }
     if (prev.jacketStyle !== nextState.jacketStyle || prev.jacketOpen !== nextState.jacketOpen) {
@@ -329,8 +394,11 @@ export class AvatarStudioEngine {
       this.textures.redrawDogTagTextures(this.state);
     }
 
-    const prevHasJacket = prev.jacketStyle !== 'none';
-    const nextHasJacket = nextState.jacketStyle !== 'none';
+    if (prev.lightingPreset !== nextState.lightingPreset) {
+      this.targetLighting = getLightingPresetConfig(nextState.lightingPreset);
+      this.rebuildStudioGrid(this.targetLighting.gridColorHex);
+    }
+
     const needsRebuild =
       prev.heightCm !== nextState.heightCm ||
       prev.weightKg !== nextState.weightKg ||
@@ -441,6 +509,7 @@ export class AvatarStudioEngine {
     disposeObjectTree(this.avatarRoot);
     disposeObjectTree(this.rulerGroup);
     disposeObjectTree(this.studioGroup);
+    this.contactShadowTex.dispose();
     this.textures.dispose();
     this.envRT.dispose();
     this.pmremGenerator.dispose();
@@ -448,6 +517,105 @@ export class AvatarStudioEngine {
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
+  }
+
+  private createGroundContactShadowTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 256, 256);
+
+      // Soft ambient ground shadow pool beneath body stance
+      const bodyAo = ctx.createRadialGradient(128, 126, 12, 128, 126, 114);
+      bodyAo.addColorStop(0, 'rgba(6, 10, 18, 0.44)');
+      bodyAo.addColorStop(0.52, 'rgba(6, 10, 18, 0.22)');
+      bodyAo.addColorStop(0.84, 'rgba(6, 10, 18, 0.05)');
+      bodyAo.addColorStop(1, 'rgba(6, 10, 18, 0)');
+      ctx.fillStyle = bodyAo;
+      ctx.fillRect(0, 0, 256, 256);
+
+      // Tighter darker contact pockets directly under left & right shoe soles
+      [-34, 34].forEach((ox) => {
+        const footAo = ctx.createRadialGradient(128 + ox, 134, 4, 128 + ox, 134, 46);
+        footAo.addColorStop(0, 'rgba(2, 5, 10, 0.72)');
+        footAo.addColorStop(0.55, 'rgba(4, 8, 14, 0.34)');
+        footAo.addColorStop(1, 'rgba(4, 8, 14, 0)');
+        ctx.fillStyle = footAo;
+        ctx.save();
+        ctx.translate(128 + ox, 134);
+        ctx.scale(0.68, 1.15);
+        ctx.beginPath();
+        ctx.arc(0, 0, 44, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private rebuildStudioGrid(gridHex: number): void {
+    this.studioGroup.remove(this.studioGrid);
+    this.studioGrid.geometry.dispose();
+    const mat = this.studioGrid.material;
+    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+    else mat.dispose();
+
+    this.studioGrid = new THREE.GridHelper(5, 20, gridHex, gridHex);
+    this.studioGrid.position.y = 0.001;
+    this.studioGroup.add(this.studioGrid);
+  }
+
+  private stepLightingTransition(dt: number): void {
+    const cfg = this.targetLighting;
+    const k = this.isSoftwareGl ? 0.92 : 1 - Math.exp(-8 * dt);
+
+    if (this.scene.background instanceof THREE.Color) {
+      this.tmpColor.setHex(cfg.backgroundHex);
+      this.scene.background.lerp(this.tmpColor, k);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.tmpColor.setHex(cfg.fogHex);
+      this.scene.fog.color.lerp(this.tmpColor, k);
+      this.scene.fog.density += (cfg.fogDensity - this.scene.fog.density) * k;
+    }
+
+    this.tmpColor.setHex(cfg.floorHex);
+    this.floorMat.color.lerp(this.tmpColor, k);
+    this.tmpColor.setHex(cfg.ringHex);
+    this.ringMat.color.lerp(this.tmpColor, k);
+    this.ringMat.opacity += (cfg.ringOpacity - this.ringMat.opacity) * k;
+    this.contactShadowMat.opacity +=
+      (cfg.contactShadowOpacity - this.contactShadowMat.opacity) * k;
+
+    this.renderer.toneMappingExposure +=
+      (cfg.exposure - this.renderer.toneMappingExposure) * k;
+    this.scene.environmentIntensity +=
+      (cfg.envIntensity - this.scene.environmentIntensity) * k;
+
+    this.tmpColor.setHex(cfg.hemi.skyHex);
+    this.hemiLight.color.lerp(this.tmpColor, k);
+    this.tmpColor.setHex(cfg.hemi.groundHex);
+    this.hemiLight.groundColor.lerp(this.tmpColor, k);
+    this.hemiLight.intensity += (cfg.hemi.intensity - this.hemiLight.intensity) * k;
+
+    const lerpDir = (
+      light: THREE.DirectionalLight,
+      spec: LightingPresetConfig['key']
+    ) => {
+      this.tmpColor.setHex(spec.colorHex);
+      light.color.lerp(this.tmpColor, k);
+      light.intensity += (spec.intensity - light.intensity) * k;
+      this.tmpLightPos.set(spec.position[0], spec.position[1], spec.position[2]);
+      light.position.lerp(this.tmpLightPos, k);
+    };
+
+    lerpDir(this.keyLight, cfg.key);
+    lerpDir(this.fillLight, cfg.fill);
+    lerpDir(this.rimLight, cfg.rim);
   }
 
   private rebuildAvatar(): void {
@@ -1096,6 +1264,8 @@ export class AvatarStudioEngine {
     this.lastTickTime = now;
     this.elapsedSeconds += animDt;
     const elapsed = this.elapsedSeconds;
+
+    this.stepLightingTransition(dt);
 
     if (this.state.autoRotate && !this.camControl.isDragging) {
       this.camControl.goalTheta += animDt * 0.24;

@@ -40,12 +40,18 @@ import {
   createSculptedHeadWithMorphs,
   evalCraniumUpperProfile,
 } from '../three/builders/headBuilder';
+import {
+  evaluateNeckContactShadow,
+  getLightingPresetConfig,
+  LIGHTING_PRESETS,
+} from '../three/lightingPresets';
 import { buildRiggedGLBArrayBuffer } from '../three/glbExporter';
 import { computeFacePhotoRect, PBR_SPECS } from '../three/pbrSpecs';
 import {
   ANIMATION_CLIP_IDS,
   BONE_IDX,
   DEFAULT_AVATAR_STATE,
+  LIGHTING_PRESET_IDS,
   MORPH_TARGET_NAMES,
   type RigData,
 } from '../types/avatar';
@@ -1231,6 +1237,98 @@ describe('denim jacket collar structure & natural cloth folds (elbows, waist, kn
     assert.equal(evaluatePantsLegFoldMod(Math.PI, cuffTopY - 0.01, kneeY, cuffTopY, 1, 1.0), 0);
   });
 });
+
+describe('studio lighting presets & anatomical contact-shadow depth', () => {
+  it('defines distinct physically calibrated lighting presets for Studio, Daylight, Warm, and Dramatic moods', () => {
+    assert.equal(LIGHTING_PRESETS.length, LIGHTING_PRESET_IDS.length);
+    const seenBg = new Set<number>();
+    const seenKeyColor = new Set<number>();
+
+    for (const id of LIGHTING_PRESET_IDS) {
+      const cfg = getLightingPresetConfig(id);
+      assert.equal(cfg.id, id);
+      assert.ok(cfg.label.length >= 3);
+      assert.ok(cfg.exposure >= 0.9 && cfg.exposure <= 1.25, `${id} exposure in ACES range`);
+      assert.ok(cfg.envIntensity >= 0.25 && cfg.envIntensity <= 0.9, `${id} envIntensity valid`);
+      assert.ok(cfg.key.intensity > cfg.fill.intensity && cfg.fill.intensity > 0, `${id} key > fill > 0`);
+      assert.ok(cfg.rim.intensity > 0.3 && cfg.hemi.intensity > 0.3, `${id} rim & hemi active`);
+      assert.ok(cfg.contactShadowOpacity >= 0.35 && cfg.contactShadowOpacity <= 0.75);
+      seenBg.add(cfg.backgroundHex);
+      seenKeyColor.add(cfg.key.colorHex);
+    }
+
+    assert.equal(seenBg.size, LIGHTING_PRESET_IDS.length, 'Every lighting preset has a distinct studio backdrop mood');
+    assert.equal(seenKeyColor.size, LIGHTING_PRESET_IDS.length, 'Every lighting preset has a distinct key light temperature');
+
+    // Daylight backdrop must be significantly brighter than Studio/Dramatic; Dramatic must have highest key:fill contrast
+    const studio = getLightingPresetConfig('studio');
+    const daylight = getLightingPresetConfig('daylight');
+    const dramatic = getLightingPresetConfig('dramatic');
+    const daylightL = new THREE.Color(daylight.backgroundHex).getHSL({ h: 0, s: 0, l: 0 }).l;
+    const studioL = new THREE.Color(studio.backgroundHex).getHSL({ h: 0, s: 0, l: 0 }).l;
+    assert.ok(
+      daylightL > 0.5 && daylightL > studioL * 10,
+      `Siang Alami uses a bright airy daylight backdrop (daylightL=${daylightL.toFixed(3)}, studioL=${studioL.toFixed(3)})`
+    );
+    assert.ok(
+      dramatic.key.intensity / dramatic.fill.intensity > studio.key.intensity / studio.fill.intensity * 1.8,
+      'Dramatis delivers clearly higher key-to-fill editorial contrast than Studio'
+    );
+  });
+
+  it('computes soft under-chin, under-hair, and under-collar neck AO and isolates neck UVs from hands/ears', () => {
+    const underChin = evaluateNeckContactShadow(0.5, 0.92, true);
+    const midThroat = evaluateNeckContactShadow(0.5, 0.56, true);
+    const backNape = evaluateNeckContactShadow(0.0, 0.68, true);
+    const collarWithJacket = evaluateNeckContactShadow(0.5, 0.38, true);
+    const collarNoJacket = evaluateNeckContactShadow(0.5, 0.38, false);
+
+    assert.ok(
+      underChin.underChin > midThroat.underChin + 0.2,
+      `Under-chin AO (${underChin.underChin.toFixed(3)}) must clearly exceed mid-throat (${midThroat.underChin.toFixed(3)})`
+    );
+    assert.ok(
+      backNape.underHair > midThroat.underHair + 0.2,
+      `Back nape under-hair AO (${backNape.underHair.toFixed(3)}) must clearly shade beneath long hair`
+    );
+    assert.ok(
+      collarWithJacket.underCollar > collarNoJacket.underCollar + 0.04,
+      'Wearing the structured jacket deepens under-collar contact AO'
+    );
+    assert.ok(
+      underChin.totalOcclusion <= 0.58 && backNape.totalOcclusion <= 0.58,
+      'Soft skin AO remains subtle and never crushes into harsh black'
+    );
+
+    // Verify 2-zone Body_Skin UV isolation: neck strictly in Zone A (u <= 0.49), ears & hands in Zone B (u >= 0.51)
+    const rig = createHumanoidSkeleton(1.0, 1.0);
+    const headCenter = new THREE.Vector3(0, 1.572, 0.01);
+    const body = buildMergedBodySkinGeometry(rig, headCenter, 1.0, 1.0, 1.0, true);
+    assert.ok(body.skinGeo);
+    const pos = body.skinGeo.attributes.position;
+    const uv = body.skinGeo.attributes.uv;
+
+    let neckVertsInZoneA = 0;
+    let handVertsInZoneB = 0;
+    let crossBleedVerts = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const u = uv.getX(i);
+      if (Math.abs(x) < 0.068 && y >= 1.38 && y <= 1.525) {
+        if (u <= 0.49) neckVertsInZoneA++;
+        else crossBleedVerts++;
+      } else if (Math.abs(x) > 0.14 && y < 1.1) {
+        if (u >= 0.51) handVertsInZoneB++;
+        else crossBleedVerts++;
+      }
+    }
+    assert.ok(neckVertsInZoneA > 100, `Neck vertices cleanly mapped into Zone A (${neckVertsInZoneA})`);
+    assert.ok(handVertsInZoneB > 400, `Wrist & hand vertices cleanly mapped into Zone B (${handVertsInZoneB})`);
+    assert.equal(crossBleedVerts, 0, 'Zero UV zone cross-bleed between neck AO and hands/wrists');
+  });
+});
+
 
 
 

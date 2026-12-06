@@ -13,6 +13,7 @@ import {
   type ExpressionPreset,
   type InspectorStats,
   type JacketStyle,
+  type LightingPreset,
   type MorphTargetName,
   type PantsStyle,
   type PoseName,
@@ -308,6 +309,9 @@ export default function App() {
         }
         onShoeStyleChange={(shoeStyle: ShoeStyle) =>
           setAvatarState((prev) => ({ ...prev, shoeStyle }))
+        }
+        onLightingPresetChange={(lightingPreset: LightingPreset) =>
+          setAvatarState((prev) => ({ ...prev, lightingPreset }))
         }
         onToggleNecklace={() =>
           setAvatarState((prev) => ({ ...prev, showNecklace: !prev.showNecklace }))
