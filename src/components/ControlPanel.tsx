@@ -1,5 +1,5 @@
 import { useRef, type ChangeEvent } from 'react';
-import { Camera, Check, Download, Play, Sparkles, Square, Sun, Tag, X } from 'lucide-react';
+import { Camera, Check, Download, Play, Square, Sun, Tag, X } from 'lucide-react';
 import { ANIMATION_CLIP_CATALOG } from '../three/animations';
 import { getLightingPresetConfig, LIGHTING_PRESETS } from '../three/lightingPresets';
 import {
@@ -31,7 +31,6 @@ interface ControlPanelProps {
   onWeightChange: (weightKg: number) => void;
   onToggleRuler: () => void;
   onFaceUpload: (file: File) => void;
-  onUseReferenceFace: () => void;
   onClearFacePhoto: () => void;
   onPhotoScaleChange: (scale: number) => void;
   onPhotoOffsetYChange: (offsetY: number) => void;
@@ -128,7 +127,6 @@ export function ControlPanel({
   onWeightChange,
   onToggleRuler,
   onFaceUpload,
-  onUseReferenceFace,
   onClearFacePhoto,
   onPhotoScaleChange,
   onPhotoOffsetYChange,
@@ -472,20 +470,12 @@ export function ControlPanel({
           </h3>
           <div className="space-y-2">
             <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={onUseReferenceFace}
-                className="flex-1 cursor-pointer bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-100 text-xs font-medium py-2 px-3 rounded-xl text-center transition flex items-center justify-center gap-1.5"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-                <span>Foto Wajah Saya</span>
-              </button>
               <label
                 htmlFor="face-upload"
                 className="flex-1 cursor-pointer bg-slate-700/80 hover:bg-slate-600/80 border border-slate-600 text-white text-xs font-medium py-2 px-3 rounded-xl text-center transition flex items-center justify-center gap-1.5"
               >
                 <Camera className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
-                <span>Unggah Lain</span>
+                <span>Unggah Foto Wajah</span>
               </label>
               <input
                 ref={faceInputRef}

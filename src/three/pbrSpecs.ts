@@ -11,14 +11,6 @@ export interface PbrMaterialSpec {
   clearcoatRoughness?: number;
 }
 
-export const USER_REFERENCE_FACE_URL = '/assets/aistudio/IMG_20261121_114540_234531d4.jpg';
-
-export const USER_REFERENCE_PHOTO_CALIBRATION = {
-  photoScale: 1.0,
-  photoOffsetY: 0,
-  photoOpacity: 0.94,
-} as const;
-
 export const PBR_SPECS: Record<string, PbrMaterialSpec> = {
   faceSkin: {
     // roughness = 1.0 multiplies skinRoughnessTexture (0.12 eyes, 0.46 T-zone, 0.66 cheeks, 0.78 jaw/under-chin)

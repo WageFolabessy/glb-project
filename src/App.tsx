@@ -3,7 +3,6 @@ import { ControlPanel } from './components/ControlPanel';
 import { Toast, type ToastMessage } from './components/Toast';
 import { ViewportOverlay } from './components/ViewportOverlay';
 import { AvatarStudioEngine } from './three/AvatarStudioEngine';
-import { USER_REFERENCE_FACE_URL, USER_REFERENCE_PHOTO_CALIBRATION } from './three/pbrSpecs';
 import {
   DEFAULT_AVATAR_STATE,
   EXPRESSION_PRESETS,
@@ -163,27 +162,6 @@ export default function App() {
     [loadValidatedImage, showToast]
   );
 
-  const handleUseReferenceFace = useCallback(() => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      setAvatarState((prev) => ({
-        ...prev,
-        faceImage: img,
-        skinColor: '#C6926C',
-        photoScale: USER_REFERENCE_PHOTO_CALIBRATION.photoScale,
-        photoOffsetY: USER_REFERENCE_PHOTO_CALIBRATION.photoOffsetY,
-        photoOpacity: USER_REFERENCE_PHOTO_CALIBRATION.photoOpacity,
-      }));
-      engineRef.current?.setCameraPreset('face');
-      showToast('Foto referensi wajah Anda diproyeksikan.', 'info', 'camera');
-    };
-    img.onerror = () => {
-      showToast('Gagal memuat foto referensi wajah.', 'warning', 'warn');
-    };
-    img.src = USER_REFERENCE_FACE_URL;
-  }, [showToast]);
-
   const handleDogTagUpload = useCallback(
     (file: File) => {
       loadValidatedImage(file, (img) => {
@@ -280,7 +258,6 @@ export default function App() {
           setAvatarState((prev) => ({ ...prev, showRuler: !prev.showRuler }))
         }
         onFaceUpload={handleFaceUpload}
-        onUseReferenceFace={handleUseReferenceFace}
         onClearFacePhoto={() => setAvatarState((prev) => ({ ...prev, faceImage: null }))}
         onPhotoScaleChange={(photoScale) =>
           setAvatarState((prev) => ({ ...prev, photoScale: clamp(photoScale, 0.6, 1.7) }))
