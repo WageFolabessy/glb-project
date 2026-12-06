@@ -558,8 +558,9 @@ export function buildOrganicHandGeometry(
   skinParts.push(createOrganicLoft(palmRings, 24, { capBottom: true, capTop: true }));
 
   // 2. Four Articulated 3-Phalanx Fingers (Index, Middle, Ring, Pinky) + 4 Curved Fingernails
-  //    Roots begin strictly INSIDE the palm (baseT = 0.70..0.81) so flat bottom caps are 100% hidden
-  //    and the finger skin emerges organically from the palm's dorsal & palmar webbing!
+  //    Natural relaxed resting cascade (progressive soft curl from index -> pinky, gentle splay)
+  //    so hands look supple and lifelike across idle, walk, sit, talk, and wave poses without stiffness.
+  //    Roots begin strictly INSIDE the palm (baseT = 0.70..0.81) so bottom caps stay 100% hidden.
   const fingerSpecs = [
     {
       name: 'index',
@@ -569,10 +570,10 @@ export function buildOrganicHandGeometry(
       len: 0.086,
       rx: 0.0082,
       rz: 0.0077,
-      splay: 0.022,
-      curlMcp: 0.14,
-      curlPip: 0.25,
-      curlDip: 0.2,
+      splay: 0.015,
+      curlMcp: 0.22,
+      curlPip: 0.38,
+      curlDip: 0.24,
       roll: -0.04 * side,
     },
     {
@@ -584,9 +585,9 @@ export function buildOrganicHandGeometry(
       rx: 0.0085,
       rz: 0.0079,
       splay: 0.002,
-      curlMcp: 0.18,
-      curlPip: 0.32,
-      curlDip: 0.24,
+      curlMcp: 0.27,
+      curlPip: 0.48,
+      curlDip: 0.28,
       roll: 0.0,
     },
     {
@@ -597,10 +598,10 @@ export function buildOrganicHandGeometry(
       len: 0.087,
       rx: 0.008,
       rz: 0.0075,
-      splay: -0.015,
-      curlMcp: 0.23,
-      curlPip: 0.42,
-      curlDip: 0.28,
+      splay: -0.012,
+      curlMcp: 0.34,
+      curlPip: 0.56,
+      curlDip: 0.32,
       roll: 0.04 * side,
     },
     {
@@ -611,10 +612,10 @@ export function buildOrganicHandGeometry(
       len: 0.071,
       rx: 0.0071,
       rz: 0.0067,
-      splay: -0.038,
-      curlMcp: 0.28,
-      curlPip: 0.48,
-      curlDip: 0.32,
+      splay: -0.026,
+      curlMcp: 0.4,
+      curlPip: 0.64,
+      curlDip: 0.36,
       roll: 0.08 * side,
     },
   ];
@@ -646,20 +647,20 @@ export function buildOrganicHandGeometry(
     nailParts.push(nailGeo);
   }
 
-  // 3. Anatomical Opposable Thumb (integrated into radial thenar pad with ~38deg axial opposition roll)
-  //    Thumb faces forward/inward toward index finger; thumbnail faces outward/anteriorly!
+  // 3. Anatomical Opposable Thumb (integrated into radial thenar pad with relaxed palmar opposition)
+  //    Thumb faces softly forward/inward toward index finger; thumbnail faces outward/anteriorly!
   const thumbBase = wristPos
     .clone()
     .addScaledVector(down, palmLen * 0.22)
     .addScaledVector(radialDir, 0.0195 * wFactor)
-    .addScaledVector(dorsalDir, -0.0052 * wFactor);
+    .addScaledVector(dorsalDir, -0.0056 * wFactor);
 
-  // Thumb axis projects downward + radially forward (+0.52 rad) + slightly palmar (-0.16)
+  // Relaxed thumb axis projects downward + gently forward (+0.45) + softly palmar (-0.22)
   const thumbDownDir = down
     .clone()
-    .multiplyScalar(0.84)
-    .addScaledVector(radialDir, 0.51)
-    .addScaledVector(dorsalDir, -0.17)
+    .multiplyScalar(0.86)
+    .addScaledVector(radialDir, 0.45)
+    .addScaledVector(dorsalDir, -0.22)
     .normalize();
 
   // Compute thumb's initial dorsal normal (rotated ~36deg toward radial/front so thumbnail faces naturally)
@@ -684,8 +685,8 @@ export function buildOrganicHandGeometry(
     baseRx: 0.0094 * wFactor,
     baseRz: 0.0086 * wFactor,
     splayRad: 0.0,
-    curlMcp: 0.16,
-    curlPip: 0.22,
+    curlMcp: 0.22,
+    curlPip: 0.28,
     curlDip: 0.0,
     axialRollRad: 0.0,
     isThumb: true,

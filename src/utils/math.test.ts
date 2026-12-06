@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import * as THREE from 'three';
 import {
   ANIMATION_CLIP_CATALOG,
+  ANIMATION_CLIP_MAP,
   buildGltfAnimationClipsData,
   evaluateAvatarAnimationClip,
 } from '../three/animations';
@@ -754,6 +755,55 @@ describe('embedded glTF 2.0 animation clips', () => {
     assert.ok(
       Math.abs(waveIn.wrist.x - waveOut.wrist.x) > 0.1,
       `Wave_Hello wrist must sweep clearly side-to-side along X during the wave window (dx=${Math.abs(waveIn.wrist.x - waveOut.wrist.x).toFixed(3)})`
+    );
+
+    // Verify ALL 5 clips keep both wrists anatomically straight & unbroken (zero candy-wrapper twist!)
+    for (const clipId of ANIMATION_CLIP_IDS) {
+      const dur = ANIMATION_CLIP_MAP[clipId].duration;
+      for (const frac of [0.15, 0.35, 0.55, 0.75]) {
+        const fr = evaluateAvatarAnimationClip(clipId, dur * frac, 1.0, DEFAULT_AVATAR_STATE.morphs);
+        for (const hIdx of [BONE_IDX.LeftHand, BONE_IDX.RightHand]) {
+          const r = fr.rot[hIdx];
+          if (!r) continue;
+          const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(r[0], r[1], r[2], 'XYZ'));
+          const deg = (2 * Math.acos(Math.min(1, Math.abs(q.w))) * 180) / Math.PI;
+          assert.ok(
+            deg <= 12 && Math.abs(r[1]) <= 0.12,
+            `${clipId} hand bone ${hIdx} must stay straight without twist (deg=${deg.toFixed(1)}, ry=${r[1].toFixed(3)})`
+          );
+        }
+      }
+    }
+
+    // Verify Sit_Idle rests both hands comfortably over the thighs (never floating wide outside hips)
+    const sitSkel = createHumanoidSkeleton(1.0, 1.0);
+    const sitFr = evaluateAvatarAnimationClip('Sit_Idle', 1.0, 1.0, DEFAULT_AVATAR_STATE.morphs);
+    sitSkel.bones[BONE_IDX.Hips].position.add(new THREE.Vector3(...sitFr.hipOffset));
+    for (const [k, r] of Object.entries(sitFr.rot)) {
+      if (r) sitSkel.bones[Number(k)].rotation.set(r[0], r[1], r[2], 'XYZ');
+    }
+    sitSkel.bones[BONE_IDX.Hips].updateMatrixWorld(true);
+    const sitLWr = sitSkel.bones[BONE_IDX.LeftHand].getWorldPosition(new THREE.Vector3());
+    const sitRWr = sitSkel.bones[BONE_IDX.RightHand].getWorldPosition(new THREE.Vector3());
+    const sitLKn = sitSkel.bones[BONE_IDX.LeftLeg].getWorldPosition(new THREE.Vector3());
+    assert.ok(
+      Math.abs(sitLWr.x) < 0.19 && Math.abs(sitRWr.x) < 0.19 && sitLWr.y > sitLKn.y + 0.08,
+      `Sit_Idle hands must rest naturally over thighs (lWr=${sitLWr.x.toFixed(2)},${sitLWr.y.toFixed(2)} knY=${sitLKn.y.toFixed(2)})`
+    );
+
+    // Verify Talk_Express raises both forearms naturally in front of torso for conversational gesturing
+    const talkSkel = createHumanoidSkeleton(1.0, 1.0);
+    const talkFr = evaluateAvatarAnimationClip('Talk_Express', 1.1, 1.0, DEFAULT_AVATAR_STATE.morphs);
+    talkSkel.bones[BONE_IDX.Hips].position.add(new THREE.Vector3(...talkFr.hipOffset));
+    for (const [k, r] of Object.entries(talkFr.rot)) {
+      if (r) talkSkel.bones[Number(k)].rotation.set(r[0], r[1], r[2], 'XYZ');
+    }
+    talkSkel.bones[BONE_IDX.Hips].updateMatrixWorld(true);
+    const talkLWr = talkSkel.bones[BONE_IDX.LeftHand].getWorldPosition(new THREE.Vector3());
+    const talkRWr = talkSkel.bones[BONE_IDX.RightHand].getWorldPosition(new THREE.Vector3());
+    assert.ok(
+      talkLWr.z > 0.22 && talkRWr.z > 0.22 && talkLWr.y > 1.05 && talkRWr.y > 1.05,
+      `Talk_Express hands must gesture warmly forward at chest/waist level (lWrZ=${talkLWr.z.toFixed(2)}, lWrY=${talkLWr.y.toFixed(2)})`
     );
   });
 

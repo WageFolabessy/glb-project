@@ -107,12 +107,28 @@ function smoothWindow(u: number, start: number, end: number, edge: number): numb
   return w;
 }
 
-// Bind-pose right-arm orthonormal basis (matches A-pose tilt aPoseRad = 0.54 in skeleton.ts)
-const WAVE_APOSE_RAD = 0.54;
-const WAVE_U_BIND = new THREE.Vector3(-Math.sin(WAVE_APOSE_RAD), -Math.cos(WAVE_APOSE_RAD), 0).normalize();
-const WAVE_P_BIND = new THREE.Vector3(Math.cos(WAVE_APOSE_RAD), -Math.sin(WAVE_APOSE_RAD), 0).normalize();
-const WAVE_T_BIND = new THREE.Vector3(0, 0, 1);
-const WAVE_BIND_BASIS_T = new THREE.Matrix4().makeBasis(WAVE_U_BIND, WAVE_P_BIND, WAVE_T_BIND).transpose();
+function softPos(x: number, k = 0.18): number {
+  return 0.5 * (x + Math.sqrt(x * x + k * k)) - 0.5 * k;
+}
+
+// Bind-pose bilateral arm orthonormal bases (matches A-pose tilt aPoseRad = 0.54 in skeleton.ts)
+const ARM_APOSE_RAD = 0.54;
+const ARM_BASIS = {
+  1: (() => {
+    const uBind = new THREE.Vector3(Math.sin(ARM_APOSE_RAD), -Math.cos(ARM_APOSE_RAD), 0).normalize();
+    const pBind = new THREE.Vector3(-Math.cos(ARM_APOSE_RAD), -Math.sin(ARM_APOSE_RAD), 0).normalize();
+    const tBind = new THREE.Vector3().crossVectors(uBind, pBind).normalize();
+    const mBindT = new THREE.Matrix4().makeBasis(uBind, pBind, tBind).transpose();
+    return { uBind, pBind, tBind, mBindT };
+  })(),
+  [-1]: (() => {
+    const uBind = new THREE.Vector3(-Math.sin(ARM_APOSE_RAD), -Math.cos(ARM_APOSE_RAD), 0).normalize();
+    const pBind = new THREE.Vector3(Math.cos(ARM_APOSE_RAD), -Math.sin(ARM_APOSE_RAD), 0).normalize();
+    const tBind = new THREE.Vector3().crossVectors(uBind, pBind).normalize();
+    const mBindT = new THREE.Matrix4().makeBasis(uBind, pBind, tBind).transpose();
+    return { uBind, pBind, tBind, mBindT };
+  })(),
+} as const;
 
 const _wU = new THREE.Vector3();
 const _wT = new THREE.Vector3();
@@ -131,42 +147,58 @@ const _wQFore = new THREE.Quaternion();
 const _wQHand = new THREE.Quaternion();
 const _wEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 
-function solveNaturalWaveArm(
+/**
+ * Bilateral shortest-arc quaternion arm solver:
+ * Keeps shoulders plump, elbows smooth, and wrists anatomically straight (zero candy-wrapper twist!),
+ * placing all forearm pronation/supination naturally in the upper arm & forearm bones.
+ */
+function solveNaturalArmPose(
+  side: 1 | -1,
   armBase: [number, number, number],
   foreBase: [number, number, number],
-  raiseEnv: number,
-  waveOsc: number
+  upperX: number,
+  upperY: number,
+  upperZ: number,
+  extRad: number,
+  foreX: number,
+  foreY: number,
+  foreZ: number,
+  palmX: number,
+  palmY: number,
+  palmZ: number,
+  blendEnv: number,
+  wristRadUlnRad = 0
 ): {
   arm: [number, number, number];
   foreArm: [number, number, number];
   hand: [number, number, number];
 } {
+  const basis = ARM_BASIS[side];
   _wQArmBase.setFromEuler(_wEuler.set(armBase[0], armBase[1], armBase[2], 'XYZ'));
   _wQForeBase.setFromEuler(_wEuler.set(foreBase[0], foreBase[1], foreBase[2], 'XYZ'));
 
-  // Relaxed upper arm: elbow hangs comfortably below shoulder & slightly forward, never splayed wide
-  _wUpper.set(-0.48 + waveOsc * 0.045, -0.62, 0.62).normalize();
-  _wQArmTarget.setFromUnitVectors(WAVE_U_BIND, _wUpper);
-  _wQArmExt.setFromAxisAngle(_wUpper, 0.14);
-  _wQArmTarget.premultiply(_wQArmExt);
+  _wUpper.set(upperX, upperY, upperZ).normalize();
+  _wQArmTarget.setFromUnitVectors(basis.uBind, _wUpper);
+  if (Math.abs(extRad) > 1e-5) {
+    _wQArmExt.setFromAxisAngle(_wUpper, extRad);
+    _wQArmTarget.premultiply(_wQArmExt);
+  }
 
-  // Upright forearm beside the right shoulder with open palm facing warmly forward;
-  // all forearm pronation & side-to-side wave sweep live in the arm/forearm, NEVER twisted at the wrist!
-  _wU.set(-0.17 + waveOsc * 0.22, 0.89, 0.42).normalize();
-  _wP.set(0.2, -0.15, 0.96).normalize();
+  _wU.set(foreX, foreY, foreZ).normalize();
+  _wP.set(palmX, palmY, palmZ).normalize();
   _wT.crossVectors(_wU, _wP).normalize();
   _wP.crossVectors(_wT, _wU).normalize();
 
   _wMatTarg.makeBasis(_wU, _wP, _wT);
-  _wMatRot.multiplyMatrices(_wMatTarg, WAVE_BIND_BASIS_T);
+  _wMatRot.multiplyMatrices(_wMatTarg, basis.mBindT);
   _wQForeWorld.setFromRotationMatrix(_wMatRot);
   _wQForeLocal.copy(_wQArmTarget).invert().multiply(_wQForeWorld);
 
-  _wQArm.copy(_wQArmBase).slerp(_wQArmTarget, raiseEnv);
-  _wQFore.copy(_wQForeBase).slerp(_wQForeLocal, raiseEnv);
+  _wQArm.copy(_wQArmBase).slerp(_wQArmTarget, blendEnv);
+  _wQFore.copy(_wQForeBase).slerp(_wQForeLocal, blendEnv);
 
-  // Keep wrist anatomically straight (ZERO twist!) with only a subtle +/-6deg radial-ulnar follow-through in the palm plane
-  _wQHand.setFromAxisAngle(WAVE_P_BIND, waveOsc * 0.1);
+  // Keep wrist anatomically straight (ZERO twist!) with only subtle radial-ulnar follow-through in the palm plane
+  _wQHand.setFromAxisAngle(basis.pBind, wristRadUlnRad);
 
   _wEuler.setFromQuaternion(_wQArm, 'XYZ');
   const arm: [number, number, number] = [_wEuler.x, _wEuler.y, _wEuler.z];
@@ -204,27 +236,31 @@ export function evaluateAvatarAnimationClip(
     const base = getPoseTargets('relaxed', hRatio);
     const rot: Partial<Record<number, [number, number, number]>> = { ...base.rot };
     const breath = Math.sin(tau);
+    const breathLag = Math.sin(tau - 0.35);
     const breath2 = Math.sin(tau * 2);
     const sway = Math.sin(tau);
 
     const hipOffset: [number, number, number] = [
-      Math.sin(tau) * 0.005,
+      sway * 0.0055,
       base.hipOffset.y + breath * 0.0038 * hRatio,
       0,
     ];
 
-    addRot(rot, BONE_IDX.Hips, 0, sway * 0.015, sway * -0.01);
+    addRot(rot, BONE_IDX.Hips, 0, sway * 0.016, sway * -0.011);
     addRot(rot, BONE_IDX.Spine, breath * 0.012, sway * 0.01, 0);
-    addRot(rot, BONE_IDX.Spine1, breath * 0.018, 0, 0);
-    addRot(rot, BONE_IDX.Spine2, breath * 0.012, 0, 0);
+    addRot(rot, BONE_IDX.Spine1, breath * 0.019, 0, 0);
+    addRot(rot, BONE_IDX.Spine2, breath * 0.013, 0, 0);
     addRot(rot, BONE_IDX.Neck, -breath * 0.01, Math.sin(tau + 0.5) * 0.025, 0);
     addRot(rot, BONE_IDX.Head, -breath * 0.014, Math.sin(tau + 0.7) * 0.045, Math.sin(tau) * 0.014);
-    addRot(rot, BONE_IDX.LeftShoulder, 0, 0, -breath * 0.022);
-    addRot(rot, BONE_IDX.RightShoulder, 0, 0, breath * 0.022);
-    addRot(rot, BONE_IDX.LeftArm, breath2 * 0.012, 0, -breath * 0.018);
-    addRot(rot, BONE_IDX.RightArm, -breath2 * 0.012, 0, breath * 0.018);
-    addRot(rot, BONE_IDX.LeftForeArm, breath * 0.018, 0, 0);
-    addRot(rot, BONE_IDX.RightForeArm, breath * 0.018, 0, 0);
+    addRot(rot, BONE_IDX.LeftShoulder, 0, 0, -breath * 0.02);
+    addRot(rot, BONE_IDX.RightShoulder, 0, 0, breath * 0.02);
+    addRot(rot, BONE_IDX.LeftArm, breath2 * 0.01, 0, -breath * 0.016);
+    addRot(rot, BONE_IDX.RightArm, -breath2 * 0.01, 0, breath * 0.016);
+    addRot(rot, BONE_IDX.LeftForeArm, breathLag * 0.02, 0, 0);
+    addRot(rot, BONE_IDX.RightForeArm, breathLag * 0.02, 0, 0);
+    // Subtle phase-lagged straight-wrist breathing relaxation
+    rot[BONE_IDX.LeftHand] = [0, 0, breathLag * 0.025];
+    rot[BONE_IDX.RightHand] = [0, 0, -breathLag * 0.025];
 
     const blink = Math.max(baseBlink, pulseBell(u, 0.84, 0.045));
     return {
@@ -238,57 +274,65 @@ export function evaluateAvatarAnimationClip(
     const rot: Partial<Record<number, [number, number, number]>> = {};
     const s = Math.sin(tau);
     const c = Math.cos(tau);
+    // Natural pendulum lag on elbows & wrists (~20deg phase delay behind shoulder swing)
+    const armLag = Math.sin(tau - 0.34);
+    const wristLag = Math.sin(tau - 0.62);
     const doubleBob = Math.cos(tau * 2);
 
-    // Subtle natural vertical hip bounce (2 steps per cycle) & lateral weight shift
+    // Subtle natural vertical hip bounce (2 smooth steps per cycle) & lateral weight shift
     const hipOffset: [number, number, number] = [
-      s * 0.018,
-      (-0.018 + (1 - doubleBob) * 0.015) * hRatio,
+      s * 0.016,
+      (-0.015 + (1 - doubleBob) * 0.013) * hRatio,
       0,
     ];
 
-    // Pelvis counter-rotation and slight forward athletic lean
-    rot[BONE_IDX.Hips] = [0.035, s * 0.085, -s * 0.042];
-    rot[BONE_IDX.Spine] = [0.03, -s * 0.055, s * 0.028];
-    rot[BONE_IDX.Spine1] = [0.025, -s * 0.055, s * 0.016];
-    rot[BONE_IDX.Spine2] = [0.015, -s * 0.04, 0];
-    rot[BONE_IDX.Neck] = [-0.03, s * 0.03, 0];
-    rot[BONE_IDX.Head] = [-0.025, s * 0.035, -s * 0.015];
+    // Smooth pelvis counter-rotation, thoracic counter-twist & gentle forward walking poise
+    rot[BONE_IDX.Hips] = [0.032, s * 0.078, -s * 0.036];
+    rot[BONE_IDX.Spine] = [0.026, -s * 0.048, s * 0.024];
+    rot[BONE_IDX.Spine1] = [0.022, -s * 0.05, s * 0.014];
+    rot[BONE_IDX.Spine2] = [0.014, -s * 0.036, 0];
+    rot[BONE_IDX.Neck] = [-0.026, s * 0.028, 0];
+    rot[BONE_IDX.Head] = [-0.02, s * 0.032, -s * 0.012];
 
-    // Arms swing naturally in opposition to legs (starting from downward relaxed A-pose offset)
-    rot[BONE_IDX.LeftShoulder] = [0, -s * 0.04, -0.06];
-    rot[BONE_IDX.RightShoulder] = [0, s * 0.04, 0.06];
-    rot[BONE_IDX.LeftArm] = [s * 0.34 + 0.04, 0.03, -0.37];
-    rot[BONE_IDX.RightArm] = [-s * 0.34 + 0.04, -0.03, 0.37];
-    rot[BONE_IDX.LeftForeArm] = [-0.26 - Math.max(0, -s) * 0.36, 0, -0.04];
-    rot[BONE_IDX.RightForeArm] = [-0.26 - Math.max(0, s) * 0.36, 0, 0.04];
+    // Arms swing smoothly in opposition to legs using C1 softPos elbow bend + relaxed pendulum wrist lag
+    rot[BONE_IDX.LeftShoulder] = [0, -s * 0.036, -0.055];
+    rot[BONE_IDX.RightShoulder] = [0, s * 0.036, 0.055];
+    rot[BONE_IDX.LeftArm] = [s * 0.31 + 0.04, 0.03 + s * 0.035, -0.365];
+    rot[BONE_IDX.RightArm] = [-s * 0.31 + 0.04, -0.03 - s * 0.035, 0.365];
+    rot[BONE_IDX.LeftForeArm] = [-0.22 - softPos(-armLag, 0.24) * 0.36, 0, -0.04];
+    rot[BONE_IDX.RightForeArm] = [-0.22 - softPos(armLag, 0.24) * 0.36, 0, 0.04];
+    // Straight unbroken wrists with gentle natural pendulum follow-through
+    rot[BONE_IDX.LeftHand] = [wristLag * 0.06, 0, -0.02];
+    rot[BONE_IDX.RightHand] = [-wristLag * 0.06, 0, 0.02];
 
-    // Left leg stride: forward swing when -s > 0, backward push when -s < 0
-    const leftHipPitch = -s * 0.44 - 0.04;
-    const rightHipPitch = s * 0.44 - 0.04;
-    // Knee flexion peaks during swing phase (c > 0 for left, c < 0 for right)
-    const leftKnee = 0.08 + Math.max(0, c) * 0.68 + Math.max(0, -s) * 0.14;
-    const rightKnee = 0.08 + Math.max(0, -c) * 0.68 + Math.max(0, s) * 0.14;
+    // Smooth C1 leg stride: forward swing when -s > 0 (left) / s > 0 (right), zero mechanical corner kinks!
+    const leftHipPitch = -s * 0.42 - 0.035;
+    const rightHipPitch = s * 0.42 - 0.035;
+    // Knee flexion peaks cleanly in mid-swing without sharp zero-crossing snaps
+    const leftKnee = 0.07 + softPos(c, 0.22) * 0.62 + softPos(-s, 0.24) * 0.1;
+    const rightKnee = 0.07 + softPos(-c, 0.22) * 0.62 + softPos(s, 0.24) * 0.1;
 
-    const leftAnkle = -leftHipPitch * 0.28 - leftKnee * 0.32 + Math.max(0, s) * 0.2;
-    const rightAnkle = -rightHipPitch * 0.28 - rightKnee * 0.32 + Math.max(0, -s) * 0.2;
-    const leftToe = Math.max(0, s) * 0.26;
-    const rightToe = Math.max(0, -s) * 0.26;
+    // Smooth heel-strike dorsiflexion -> flat stance -> soft push-off plantarflexion
+    const leftAnkle = -leftHipPitch * 0.26 - leftKnee * 0.28 + softPos(s, 0.22) * 0.17;
+    const rightAnkle = -rightHipPitch * 0.26 - rightKnee * 0.28 + softPos(-s, 0.22) * 0.17;
+    const leftToe = softPos(s, 0.22) * 0.22;
+    const rightToe = softPos(-s, 0.22) * 0.22;
 
-    rot[BONE_IDX.LeftUpLeg] = [leftHipPitch, 0.02, 0.015];
+    rot[BONE_IDX.LeftUpLeg] = [leftHipPitch, 0.02, 0.014];
     rot[BONE_IDX.LeftLeg] = [leftKnee, 0, 0];
     rot[BONE_IDX.LeftFoot] = [leftAnkle, 0, 0];
     rot[BONE_IDX.LeftToeBase] = [leftToe, 0, 0];
 
-    rot[BONE_IDX.RightUpLeg] = [rightHipPitch, -0.02, -0.015];
+    rot[BONE_IDX.RightUpLeg] = [rightHipPitch, -0.02, -0.014];
     rot[BONE_IDX.RightLeg] = [rightKnee, 0, 0];
     rot[BONE_IDX.RightFoot] = [rightAnkle, 0, 0];
     rot[BONE_IDX.RightToeBase] = [rightToe, 0, 0];
 
+    const blink = Math.max(baseBlink, pulseBell(u, 0.72, 0.05));
     return {
       hipOffset,
       rot,
-      morphs: [baseBlink, baseSmile, Math.max(baseSerious, 0.15), baseMouth, baseBrow],
+      morphs: [blink, baseSmile, Math.max(baseSerious, 0.12), baseMouth, baseBrow],
     };
   }
 
@@ -314,7 +358,23 @@ export function evaluateAvatarAnimationClip(
     rot[BONE_IDX.RightShoulder] = [0, 0, 0.06 * (1 - raiseEnv)];
     const armBase = base.rot[BONE_IDX.RightArm] ?? [0.03, -0.04, 0.34];
     const foreBase = base.rot[BONE_IDX.RightForeArm] ?? [-0.18, 0, 0.05];
-    const solved = solveNaturalWaveArm(armBase, foreBase, raiseEnv, waveOsc);
+    const solved = solveNaturalArmPose(
+      -1,
+      armBase,
+      foreBase,
+      -0.48 + waveOsc * 0.045,
+      -0.62,
+      0.62,
+      0.14,
+      -0.17 + waveOsc * 0.22,
+      0.89,
+      0.42,
+      0.2,
+      -0.15,
+      0.96,
+      raiseEnv,
+      waveOsc * 0.1
+    );
     rot[BONE_IDX.RightArm] = solved.arm;
     rot[BONE_IDX.RightForeArm] = solved.foreArm;
     rot[BONE_IDX.RightHand] = solved.hand;
@@ -332,24 +392,68 @@ export function evaluateAvatarAnimationClip(
 
   if (clipId === 'Sit_Idle') {
     const base = getPoseTargets('sit', hRatio);
+    const relaxed = getPoseTargets('relaxed', hRatio);
     const rot: Partial<Record<number, [number, number, number]>> = { ...base.rot };
     const breath = Math.sin(tau);
+    const breathLag = Math.sin(tau - 0.3);
     const look = Math.sin(tau);
+    const lookLag = Math.sin(tau - 0.28);
 
     const hipOffset: [number, number, number] = [
-      base.hipOffset.x,
+      base.hipOffset.x + look * 0.004,
       base.hipOffset.y + breath * 0.0028 * hRatio,
       base.hipOffset.z,
     ];
 
-    addRot(rot, BONE_IDX.Spine, breath * 0.015, 0, 0);
-    addRot(rot, BONE_IDX.Spine1, breath * 0.02, look * 0.02, 0);
-    addRot(rot, BONE_IDX.Neck, -breath * 0.01, look * 0.04, 0);
-    addRot(rot, BONE_IDX.Head, -breath * 0.012, look * 0.095, Math.sin(tau * 2) * 0.016);
-    addRot(rot, BONE_IDX.LeftShoulder, 0, 0, -breath * 0.018);
-    addRot(rot, BONE_IDX.RightShoulder, 0, 0, breath * 0.018);
-    addRot(rot, BONE_IDX.LeftForeArm, breath * 0.025, 0, 0);
-    addRot(rot, BONE_IDX.RightForeArm, breath * 0.025, 0, 0);
+    addRot(rot, BONE_IDX.Spine, breath * 0.015, look * 0.012, look * 0.008);
+    addRot(rot, BONE_IDX.Spine1, breath * 0.02, look * 0.022, 0);
+    addRot(rot, BONE_IDX.Neck, -breath * 0.01, look * 0.036, 0);
+    addRot(rot, BONE_IDX.Head, -breath * 0.014, lookLag * 0.09, Math.sin(tau * 2) * 0.015);
+    addRot(rot, BONE_IDX.LeftShoulder, 0, 0, -breath * 0.016);
+    addRot(rot, BONE_IDX.RightShoulder, 0, 0, breath * 0.016);
+
+    // Grounded natural sitting arms: elbows relaxed at sides, hands resting softly palm-down over thighs
+    // with zero wrist twist and gentle breathing lift!
+    const lSit = solveNaturalArmPose(
+      1,
+      relaxed.rot[BONE_IDX.LeftArm] ?? [0.05, 0.04, -0.34],
+      relaxed.rot[BONE_IDX.LeftForeArm] ?? [-0.2, 0, -0.05],
+      0.16,
+      -0.94,
+      0.28,
+      -0.08,
+      -0.28,
+      -0.38 + breathLag * 0.025,
+      0.88,
+      -0.45,
+      -0.84,
+      -0.28,
+      1.0,
+      breathLag * 0.02
+    );
+    const rSit = solveNaturalArmPose(
+      -1,
+      relaxed.rot[BONE_IDX.RightArm] ?? [0.03, -0.04, 0.34],
+      relaxed.rot[BONE_IDX.RightForeArm] ?? [-0.18, 0, 0.05],
+      -0.16,
+      -0.94,
+      0.28,
+      0.08,
+      0.28,
+      -0.38 + breathLag * 0.025,
+      0.88,
+      0.45,
+      -0.84,
+      -0.28,
+      1.0,
+      -breathLag * 0.02
+    );
+    rot[BONE_IDX.LeftArm] = lSit.arm;
+    rot[BONE_IDX.LeftForeArm] = lSit.foreArm;
+    rot[BONE_IDX.LeftHand] = lSit.hand;
+    rot[BONE_IDX.RightArm] = rSit.arm;
+    rot[BONE_IDX.RightForeArm] = rSit.foreArm;
+    rot[BONE_IDX.RightHand] = rSit.hand;
 
     const blink = Math.max(baseBlink, pulseBell(u, 0.78, 0.045));
     return {
@@ -359,56 +463,79 @@ export function evaluateAvatarAnimationClip(
     };
   }
 
-  // Talk_Express (3.2s seamless loop)
+  // Talk_Express (3.2s seamless loop) — open, warm conversational gestures with straight wrists
   const base = getPoseTargets('relaxed', hRatio);
   const rot: Partial<Record<number, [number, number, number]>> = { ...base.rot };
-  const gesture = smoothWindow(u, 0.06, 0.94, 0.16);
+  const gesture = smoothWindow(u, 0.05, 0.95, 0.18);
+  // Asymmetric conversational beats so left and right hands take turns leading naturally
+  const beatL = Math.sin(tau * 2) * gesture;
+  const beatR = Math.sin(tau * 2 - 0.95) * gesture;
   const emphasis = Math.sin(tau * 2);
-  const nod = Math.sin(tau * 3);
+  const nod = Math.sin(tau * 3 - 0.25);
 
   const hipOffset: [number, number, number] = [
     Math.sin(tau) * 0.008,
-    base.hipOffset.y + Math.sin(tau * 2) * 0.003 * hRatio,
+    base.hipOffset.y + Math.sin(tau * 2) * 0.0032 * hRatio,
     0,
   ];
 
-  addRot(rot, BONE_IDX.Spine, gesture * 0.03 + emphasis * 0.015, emphasis * 0.035, 0);
-  addRot(rot, BONE_IDX.Spine1, emphasis * 0.02, -emphasis * 0.025, 0);
-  addRot(rot, BONE_IDX.Neck, nod * 0.025, Math.sin(tau) * 0.04, 0);
-  addRot(rot, BONE_IDX.Head, nod * 0.065, Math.sin(tau) * 0.085, emphasis * 0.045);
+  addRot(rot, BONE_IDX.Spine, gesture * 0.024 + emphasis * 0.012, emphasis * 0.032, Math.sin(tau) * 0.01);
+  addRot(rot, BONE_IDX.Spine1, emphasis * 0.018, -emphasis * 0.022, 0);
+  addRot(rot, BONE_IDX.Neck, nod * 0.024, Math.sin(tau) * 0.038, 0);
+  addRot(rot, BONE_IDX.Head, nod * 0.058, Math.sin(tau - 0.2) * 0.075, emphasis * 0.038);
+  rot[BONE_IDX.LeftShoulder] = [0, 0, -0.06 * (1 - gesture * 0.4)];
+  rot[BONE_IDX.RightShoulder] = [0, 0, 0.06 * (1 - gesture * 0.4)];
 
-  // Expressive conversational forearms & hands
-  rot[BONE_IDX.LeftArm] = [
-    0.05 - gesture * 0.28 + emphasis * 0.06,
-    0.04 + gesture * 0.12,
-    -0.34 + gesture * 0.08,
-  ];
-  rot[BONE_IDX.LeftForeArm] = [
-    -0.2 - gesture * 0.85 - Math.max(0, emphasis) * 0.22,
-    gesture * 0.2,
-    -0.05 - gesture * 0.1,
-  ];
-  rot[BONE_IDX.LeftHand] = [emphasis * 0.12, 0.08 * gesture, 0.08 * gesture];
+  // Bilateral quaternion-solved conversational gestures at chest/solar-plexus height:
+  // open palms tilted softly inward-upward, zero shoulder kink, zero wrist twist!
+  const lTalk = solveNaturalArmPose(
+    1,
+    base.rot[BONE_IDX.LeftArm] ?? [0.05, 0.04, -0.34],
+    base.rot[BONE_IDX.LeftForeArm] ?? [-0.2, 0, -0.05],
+    0.28 + softPos(beatL, 0.25) * 0.05,
+    -0.88,
+    0.36 + beatL * 0.07,
+    -0.12,
+    0.04 + beatL * 0.16,
+    0.28 + beatL * 0.18,
+    0.92,
+    -0.72,
+    0.65,
+    0.2,
+    gesture,
+    beatL * 0.07
+  );
+  const rTalk = solveNaturalArmPose(
+    -1,
+    base.rot[BONE_IDX.RightArm] ?? [0.03, -0.04, 0.34],
+    base.rot[BONE_IDX.RightForeArm] ?? [-0.18, 0, 0.05],
+    -0.28 - softPos(beatR, 0.25) * 0.05,
+    -0.88,
+    0.36 + beatR * 0.07,
+    0.12,
+    -0.04 - beatR * 0.16,
+    0.26 + beatR * 0.18,
+    0.92,
+    0.72,
+    0.65,
+    0.2,
+    gesture,
+    -beatR * 0.07
+  );
+  rot[BONE_IDX.LeftArm] = lTalk.arm;
+  rot[BONE_IDX.LeftForeArm] = lTalk.foreArm;
+  rot[BONE_IDX.LeftHand] = lTalk.hand;
+  rot[BONE_IDX.RightArm] = rTalk.arm;
+  rot[BONE_IDX.RightForeArm] = rTalk.foreArm;
+  rot[BONE_IDX.RightHand] = rTalk.hand;
 
-  rot[BONE_IDX.RightArm] = [
-    0.03 - gesture * 0.24 - emphasis * 0.07,
-    -0.04 - gesture * 0.12,
-    0.34 - gesture * 0.08,
-  ];
-  rot[BONE_IDX.RightForeArm] = [
-    -0.18 - gesture * 0.78 - Math.max(0, -emphasis) * 0.24,
-    -gesture * 0.2,
-    0.05 + gesture * 0.1,
-  ];
-  rot[BONE_IDX.RightHand] = [-emphasis * 0.14, -0.08 * gesture, -0.08 * gesture];
-
-  // Rhythmic speech syllables + natural blink & expressive brow emphasis
+  // Smooth C1 rhythmic speech syllables + natural blink & expressive brow emphasis
   const syllableWave =
-    Math.max(0, Math.sin(tau * 5)) * 0.55 +
-    Math.max(0, Math.sin(tau * 8 + 0.9)) * 0.3;
+    softPos(Math.sin(tau * 5), 0.16) * 0.54 +
+    softPos(Math.sin(tau * 8 + 0.9), 0.16) * 0.28;
   const mouthOpen = clamp(gesture * syllableWave * 0.88, 0, 0.82);
   const smile = clamp(Math.max(baseSmile, 0.24 + gesture * 0.16), 0, 1);
-  const brow = clamp(Math.max(baseBrow, gesture * (0.2 + Math.max(0, emphasis) * 0.28)), 0, 1);
+  const brow = clamp(Math.max(baseBrow, gesture * (0.18 + softPos(emphasis, 0.22) * 0.28)), 0, 1);
   const blink = Math.max(baseBlink, pulseBell(u, 0.62, 0.045));
 
   return {

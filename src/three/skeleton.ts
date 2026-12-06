@@ -180,10 +180,10 @@ export function getPoseTargets(poseName: PoseName, hRatio: number): PoseTarget {
     rot[BONE_IDX.Head] = [-0.04, 0.03, 0.0];
     rot[BONE_IDX.LeftShoulder] = [0.0, 0.0, -0.05];
     rot[BONE_IDX.RightShoulder] = [0.0, 0.0, 0.05];
-    rot[BONE_IDX.LeftArm] = [-0.36, 0.12, -0.34];
-    rot[BONE_IDX.RightArm] = [-0.36, -0.12, 0.34];
-    rot[BONE_IDX.LeftForeArm] = [-0.62, 0.12, -0.08];
-    rot[BONE_IDX.RightForeArm] = [-0.62, -0.12, 0.08];
+    rot[BONE_IDX.LeftArm] = [-0.286, -0.022, -0.378];
+    rot[BONE_IDX.RightArm] = [-0.286, 0.022, 0.378];
+    rot[BONE_IDX.LeftForeArm] = [-0.933, -1.408, -0.642];
+    rot[BONE_IDX.RightForeArm] = [-0.933, 1.408, 0.642];
     rot[BONE_IDX.LeftUpLeg] = [-1.24, 0.06, 0.05];
     rot[BONE_IDX.RightUpLeg] = [-1.24, -0.06, -0.05];
     rot[BONE_IDX.LeftLeg] = [1.4, 0.0, 0.0];
