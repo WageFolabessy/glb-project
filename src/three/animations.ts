@@ -107,6 +107,77 @@ function smoothWindow(u: number, start: number, end: number, edge: number): numb
   return w;
 }
 
+// Bind-pose right-arm orthonormal basis (matches A-pose tilt aPoseRad = 0.54 in skeleton.ts)
+const WAVE_APOSE_RAD = 0.54;
+const WAVE_U_BIND = new THREE.Vector3(-Math.sin(WAVE_APOSE_RAD), -Math.cos(WAVE_APOSE_RAD), 0).normalize();
+const WAVE_P_BIND = new THREE.Vector3(Math.cos(WAVE_APOSE_RAD), -Math.sin(WAVE_APOSE_RAD), 0).normalize();
+const WAVE_T_BIND = new THREE.Vector3(0, 0, 1);
+const WAVE_BIND_BASIS_T = new THREE.Matrix4().makeBasis(WAVE_U_BIND, WAVE_P_BIND, WAVE_T_BIND).transpose();
+
+const _wU = new THREE.Vector3();
+const _wT = new THREE.Vector3();
+const _wP = new THREE.Vector3();
+const _wUpper = new THREE.Vector3();
+const _wMatTarg = new THREE.Matrix4();
+const _wMatRot = new THREE.Matrix4();
+const _wQArmBase = new THREE.Quaternion();
+const _wQForeBase = new THREE.Quaternion();
+const _wQArmTarget = new THREE.Quaternion();
+const _wQArmExt = new THREE.Quaternion();
+const _wQForeWorld = new THREE.Quaternion();
+const _wQForeLocal = new THREE.Quaternion();
+const _wQArm = new THREE.Quaternion();
+const _wQFore = new THREE.Quaternion();
+const _wQHand = new THREE.Quaternion();
+const _wEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+function solveNaturalWaveArm(
+  armBase: [number, number, number],
+  foreBase: [number, number, number],
+  raiseEnv: number,
+  waveOsc: number
+): {
+  arm: [number, number, number];
+  foreArm: [number, number, number];
+  hand: [number, number, number];
+} {
+  _wQArmBase.setFromEuler(_wEuler.set(armBase[0], armBase[1], armBase[2], 'XYZ'));
+  _wQForeBase.setFromEuler(_wEuler.set(foreBase[0], foreBase[1], foreBase[2], 'XYZ'));
+
+  // Relaxed upper arm: elbow hangs comfortably below shoulder & slightly forward, never splayed wide
+  _wUpper.set(-0.48 + waveOsc * 0.045, -0.62, 0.62).normalize();
+  _wQArmTarget.setFromUnitVectors(WAVE_U_BIND, _wUpper);
+  _wQArmExt.setFromAxisAngle(_wUpper, 0.14);
+  _wQArmTarget.premultiply(_wQArmExt);
+
+  // Upright forearm beside the right shoulder with open palm facing warmly forward;
+  // all forearm pronation & side-to-side wave sweep live in the arm/forearm, NEVER twisted at the wrist!
+  _wU.set(-0.17 + waveOsc * 0.22, 0.89, 0.42).normalize();
+  _wP.set(0.2, -0.15, 0.96).normalize();
+  _wT.crossVectors(_wU, _wP).normalize();
+  _wP.crossVectors(_wT, _wU).normalize();
+
+  _wMatTarg.makeBasis(_wU, _wP, _wT);
+  _wMatRot.multiplyMatrices(_wMatTarg, WAVE_BIND_BASIS_T);
+  _wQForeWorld.setFromRotationMatrix(_wMatRot);
+  _wQForeLocal.copy(_wQArmTarget).invert().multiply(_wQForeWorld);
+
+  _wQArm.copy(_wQArmBase).slerp(_wQArmTarget, raiseEnv);
+  _wQFore.copy(_wQForeBase).slerp(_wQForeLocal, raiseEnv);
+
+  // Keep wrist anatomically straight (ZERO twist!) with only a subtle +/-6deg radial-ulnar follow-through in the palm plane
+  _wQHand.setFromAxisAngle(WAVE_P_BIND, waveOsc * 0.1);
+
+  _wEuler.setFromQuaternion(_wQArm, 'XYZ');
+  const arm: [number, number, number] = [_wEuler.x, _wEuler.y, _wEuler.z];
+  _wEuler.setFromQuaternion(_wQFore, 'XYZ');
+  const foreArm: [number, number, number] = [_wEuler.x, _wEuler.y, _wEuler.z];
+  _wEuler.setFromQuaternion(_wQHand, 'XYZ');
+  const hand: [number, number, number] = [_wEuler.x, _wEuler.y, _wEuler.z];
+
+  return { arm, foreArm, hand };
+}
+
 /**
  * Pure deterministic animation evaluator shared identically between live 3D viewport preview
  * and glTF 2.0 (.glb) keyframe baking. Guaranteed seamless loop: frame(0) == frame(duration).
@@ -225,31 +296,28 @@ export function evaluateAvatarAnimationClip(
     const base = getPoseTargets('relaxed', hRatio);
     const rot: Partial<Record<number, [number, number, number]>> = { ...base.rot };
     const raiseEnv = smoothWindow(u, 0.04, 0.96, 0.22);
-    const waveOsc = Math.sin((u - 0.2) * Math.PI * 6) * smoothWindow(u, 0.2, 0.82, 0.12);
+    // Calm, friendly 2-cycle side-to-side wave pacing with soft ease-in/out
+    const waveOsc = Math.sin((u - 0.2) * Math.PI * 4.5) * smoothWindow(u, 0.2, 0.82, 0.13);
 
     const hipOffset: [number, number, number] = [
-      raiseEnv * 0.012,
+      raiseEnv * 0.01,
       base.hipOffset.y + Math.sin(tau) * 0.004 * hRatio,
       0,
     ];
 
-    addRot(rot, BONE_IDX.Spine, 0, -raiseEnv * 0.05, raiseEnv * 0.035);
-    addRot(rot, BONE_IDX.Spine1, -raiseEnv * 0.03, -raiseEnv * 0.04, raiseEnv * 0.025);
-    addRot(rot, BONE_IDX.Head, -raiseEnv * 0.04, raiseEnv * 0.08, -raiseEnv * 0.075);
+    addRot(rot, BONE_IDX.Spine, 0, -raiseEnv * 0.035, raiseEnv * 0.02);
+    addRot(rot, BONE_IDX.Spine1, -raiseEnv * 0.018, -raiseEnv * 0.03, raiseEnv * 0.015);
+    addRot(rot, BONE_IDX.Head, -raiseEnv * 0.025, raiseEnv * 0.06, -raiseEnv * 0.045);
 
-    // Raise right arm into an upright L-bend wave next to shoulder/head
-    rot[BONE_IDX.RightShoulder] = [0, 0, 0.06 - raiseEnv * 0.22];
-    rot[BONE_IDX.RightArm] = [
-      0.03 - raiseEnv * 0.34,
-      -0.04 - raiseEnv * 0.14,
-      0.34 - raiseEnv * 1.48 + waveOsc * 0.08,
-    ];
-    rot[BONE_IDX.RightForeArm] = [
-      -0.18 - raiseEnv * 0.24,
-      raiseEnv * 0.12,
-      0.05 - raiseEnv * 0.98 + waveOsc * 0.36,
-    ];
-    rot[BONE_IDX.RightHand] = [0, 0, waveOsc * 0.24];
+    // Keep shoulder neutral and solve upper arm + forearm via shortest-arc quaternion slerp
+    // so shoulder, elbow, and wrist all stay completely smooth & unbroken (zero wrist twist/kink!)
+    rot[BONE_IDX.RightShoulder] = [0, 0, 0.06 * (1 - raiseEnv)];
+    const armBase = base.rot[BONE_IDX.RightArm] ?? [0.03, -0.04, 0.34];
+    const foreBase = base.rot[BONE_IDX.RightForeArm] ?? [-0.18, 0, 0.05];
+    const solved = solveNaturalWaveArm(armBase, foreBase, raiseEnv, waveOsc);
+    rot[BONE_IDX.RightArm] = solved.arm;
+    rot[BONE_IDX.RightForeArm] = solved.foreArm;
+    rot[BONE_IDX.RightHand] = solved.hand;
 
     const blink = Math.max(baseBlink, pulseBell(u, 0.15, 0.06));
     const smile = clamp(Math.max(baseSmile, raiseEnv * 0.82), 0, 1);

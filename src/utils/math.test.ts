@@ -706,6 +706,55 @@ describe('embedded glTF 2.0 animation clips', () => {
     const lHip = walkQuarter.rot[BONE_IDX.LeftUpLeg]?.[0] ?? 0;
     const rHip = walkQuarter.rot[BONE_IDX.RightUpLeg]?.[0] ?? 0;
     assert.ok(lHip * rHip < 0, 'Walk_Cycle swings left and right thighs in opposition');
+
+    // Verify Wave_Hello keeps shoulder & upper arm within safe anatomical bounds (never over-abducted/broken!)
+    const evalWaveWorld = (tSec: number) => {
+      const skel = createHumanoidSkeleton(1.0, 1.0);
+      const frame = evaluateAvatarAnimationClip('Wave_Hello', tSec, 1.0, DEFAULT_AVATAR_STATE.morphs);
+      skel.bones[BONE_IDX.Hips].position.add(new THREE.Vector3(...frame.hipOffset));
+      for (const [k, r] of Object.entries(frame.rot)) {
+        if (r) skel.bones[Number(k)].rotation.set(r[0], r[1], r[2], 'XYZ');
+      }
+      skel.bones[BONE_IDX.Hips].updateMatrixWorld(true);
+      return {
+        frame,
+        shoulder: skel.bones[BONE_IDX.RightArm].getWorldPosition(new THREE.Vector3()),
+        elbow: skel.bones[BONE_IDX.RightForeArm].getWorldPosition(new THREE.Vector3()),
+        wrist: skel.bones[BONE_IDX.RightHand].getWorldPosition(new THREE.Vector3()),
+        head: skel.bones[BONE_IDX.Head].getWorldPosition(new THREE.Vector3()),
+      };
+    };
+
+    const waveMid = evalWaveWorld(1.0);
+    const rShZ = waveMid.frame.rot[BONE_IDX.RightShoulder]?.[2] ?? 0;
+    const rArmZ = waveMid.frame.rot[BONE_IDX.RightArm]?.[2] ?? 0;
+    const rHand = waveMid.frame.rot[BONE_IDX.RightHand] ?? [0, 0, 0];
+    const handQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(rHand[0], rHand[1], rHand[2], 'XYZ'));
+    const wristAngleDeg = (2 * Math.acos(Math.min(1, Math.abs(handQ.w))) * 180) / Math.PI;
+    assert.ok(
+      Math.abs(rShZ) <= 0.12 && rArmZ >= -0.5,
+      `Wave_Hello shoulder/upper-arm abduction must stay relaxed without breaking shoulder (rShZ=${rShZ.toFixed(3)}, rArmZ=${rArmZ.toFixed(3)})`
+    );
+    assert.ok(
+      wristAngleDeg <= 12 && Math.abs(rHand[1]) <= 0.12,
+      `Wave_Hello wrist must stay straight and unbroken with zero candy-wrapper twist (wristAngleDeg=${wristAngleDeg.toFixed(1)}, rHandY=${rHand[1].toFixed(3)})`
+    );
+    assert.ok(
+      waveMid.elbow.y < waveMid.shoulder.y - 0.12,
+      `Wave_Hello elbow must remain comfortably below shoulder height (elbowY=${waveMid.elbow.y.toFixed(3)}, shoulderY=${waveMid.shoulder.y.toFixed(3)})`
+    );
+    assert.ok(
+      waveMid.wrist.y > waveMid.elbow.y + 0.12 && waveMid.wrist.y < waveMid.head.y + 0.05,
+      `Wave_Hello hand must wave naturally around chest-to-head level without over-lifting (wristY=${waveMid.wrist.y.toFixed(3)}, elbowY=${waveMid.elbow.y.toFixed(3)}, headY=${waveMid.head.y.toFixed(3)})`
+    );
+
+    // Peak wave-in (~0.75s) vs peak wave-out (~1.28s) for calm 2-cycle wave pacing
+    const waveIn = evalWaveWorld(0.75);
+    const waveOut = evalWaveWorld(1.28);
+    assert.ok(
+      Math.abs(waveIn.wrist.x - waveOut.wrist.x) > 0.1,
+      `Wave_Hello wrist must sweep clearly side-to-side along X during the wave window (dx=${Math.abs(waveIn.wrist.x - waveOut.wrist.x).toFixed(3)})`
+    );
   });
 
   it('serializes glTF 2.0 binary .glb with valid animations, channels, samplers, and morph weights', async () => {
